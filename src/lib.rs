@@ -1,0 +1,1598 @@
+pub mod analyzer;
+pub mod goals;
+pub mod i18n;
+pub mod modules;
+pub mod pom_xml;
+pub mod settings;
+
+use analyzer::{AnalyzerSnapshot, build_snapshot, prepare_nodes};
+use goals::{
+    MacroContext, PluginGoalView, TestTarget, build_macro_context, build_test_file_goals,
+    expand_command_line, extract_test_target, inspect_test_config, matching_plugin_goals,
+    tokenize_args,
+};
+use modules::{format_module_title, norm_path, resolve_current_module, resolve_root_module, to_project_rel};
+use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
+use openidea_plugin::{
+    Context, Error, Event, EventKind, Invocation, MavenDependencyNode, MavenPluginInfo,
+    MavenProjectInfo, MavenRunRequest, NotificationLevel, Position, Plugin, Project, Range,
+    RunAnything, RunAnythingItem, TextEdit, host, register_plugin,
+};
+use pom_xml::{
+    TestPluginConfig, build_exclude_edit, build_remove_dependency_edit, find_dependency_location,
+    find_parent_relative_path, merge_test_plugin_configs, range_to_utf16_offsets,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use settings::{
+    AnalyzerUiState, AnalyzerViewMode, GoalEntry, Settings, save_stored_goals,
+};
+use std::collections::{BTreeSet, HashMap};
+
+pub const VIEW_ANALYZER: &str = "dependency-analyzer";
+pub const VIEW_QUICK_RUN: &str = "quick-run";
+pub const VIEW_QUICK_RUN_ROOT: &str = "quick-run-root";
+
+#[derive(Clone, Debug)]
+struct TabContext {
+    pom_path: String,
+    selected_key: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct PendingQuickRun {
+    is_root: bool,
+    module_pom: Option<String>,
+    module_dir: Option<String>,
+    module_title: String,
+    module_version: String,
+    all_module_names: String,
+    plugins: Vec<MavenPluginInfo>,
+    test_target: Option<TestTarget>,
+}
+
+#[derive(Default)]
+pub struct MavenHelperPlugin {
+    settings: Settings,
+    ui_state: AnalyzerUiState,
+    tabs: HashMap<String, TabContext>,
+    stale_poms: BTreeSet<String>,
+    cached_projects: HashMap<String, Vec<MavenProjectInfo>>,
+    pending_quick_run: HashMap<String, PendingQuickRun>,
+}
+
+impl MavenHelperPlugin {
+    fn refresh_settings(&mut self) {
+        self.settings = Settings::load();
+    }
+
+    fn is_zh(&self) -> bool {
+        i18n::is_zh(&self.settings.language, &host::locale())
+    }
+
+    fn load_projects(&mut self, project: &Project) -> Vec<MavenProjectInfo> {
+        let projects = project.maven_projects().unwrap_or_default();
+        if let Ok(root) = project.root() {
+            self.cached_projects.insert(norm_path(&root), projects.clone());
+        }
+        projects
+    }
+
+    fn read_pom_text(&self, pom_path: &str, ctx: Option<&Invocation>) -> Option<String> {
+        if let Some(inv) = ctx {
+            let root = inv.project().and_then(|p| p.root().ok());
+            let wanted_rel = to_project_rel(pom_path, root.as_deref());
+            if let Some(editor) = inv.editor()
+                && to_project_rel(&editor.path(), root.as_deref()) == wanted_rel
+                && let Ok(doc) = editor.document()
+            {
+                return Some(doc.text);
+            }
+            if let Some(proj) = inv.project() {
+                if let Ok(text) = proj.read_file(&wanted_rel) {
+                    return Some(text);
+                }
+                if let Some(ref r) = root {
+                    let abs = format!("{}/{}", norm_path(r), wanted_rel);
+                    if let Ok(text) = proj.read_file(&abs) {
+                        return Some(text);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn inspect_test_config_chain(&self, start_pom_rel: &str, ctx: &Invocation) -> TestPluginConfig {
+        let mut configs = Vec::new();
+        let mut cur = Some(norm_path(start_pom_rel));
+        let mut visited = BTreeSet::new();
+        for _ in 0..4 {
+            let Some(pom_rel) = cur else { break };
+            if !visited.insert(pom_rel.clone()) {
+                break;
+            }
+            let Some(xml) = self.read_pom_text(&pom_rel, Some(ctx)) else {
+                break;
+            };
+            configs.push(inspect_test_config(Some(&xml)));
+            cur = find_parent_relative_path(&xml).map(|rel| resolve_relative_pom(&pom_rel, &rel));
+        }
+        merge_test_plugin_configs(&configs)
+    }
+
+    fn find_dep_in_pom_chain(
+        &self,
+        start_pom_rel: &str,
+        group: &str,
+        artifact: &str,
+        target_group: &str,
+        target_artifact: &str,
+        live_xml: Option<&str>,
+        ctx: &Invocation,
+    ) -> Option<(String, Position)> {
+        let mut cur = Some(norm_path(start_pom_rel));
+        let mut visited = BTreeSet::new();
+        let mut fallback: Option<(String, Position)> = None;
+        for step in 0..4 {
+            let Some(pom_rel) = cur else { break };
+            if !visited.insert(pom_rel.clone()) {
+                break;
+            }
+            let xml = if step == 0 && live_xml.is_some_and(|s| !s.trim().is_empty()) {
+                live_xml.map(str::to_owned)
+            } else {
+                self.read_pom_text(&pom_rel, Some(ctx))
+            };
+            let Some(xml) = xml else { break };
+            if let Some(pos) = find_dependency_location(&xml, group, artifact) {
+                return Some((pom_rel, pos));
+            }
+            if fallback.is_none()
+                && let Some(pos) = find_dependency_location(&xml, target_group, target_artifact)
+            {
+                fallback = Some((pom_rel.clone(), pos));
+            }
+            cur = find_parent_relative_path(&xml).map(|rel| resolve_relative_pom(&pom_rel, &rel));
+        }
+        fallback
+    }
+
+    fn build_analyzer_snapshot(
+        &mut self,
+        tab_id: &str,
+        pom_path: &str,
+        ctx: &Invocation,
+    ) -> AnalyzerSnapshot {
+        self.refresh_settings();
+        let proj = ctx.project();
+        let root = proj.as_ref().and_then(|p| p.root().ok());
+        let pom_rel = to_project_rel(pom_path, root.as_deref());
+        let projects = proj.as_ref().map(|p| self.load_projects(p)).unwrap_or_default();
+        let module = projects.iter().find(|m| to_project_rel(&m.pom, root.as_deref()) == pom_rel);
+        let synced_flag = module.map(|m| m.synced).unwrap_or(false);
+        let project_name = module
+            .map(format_module_title)
+            .unwrap_or_else(|| pom_rel.rsplit('/').nth(1).unwrap_or("pom.xml").to_owned());
+
+        let synced_deps: Vec<MavenDependencyNode> = proj
+            .as_ref()
+            .and_then(|p| p.maven_dependencies(&pom_rel).ok())
+            .unwrap_or_default();
+        let pom_xml = self.read_pom_text(&pom_rel, Some(ctx));
+        let (raw_nodes, effective_synced) =
+            prepare_nodes(&synced_deps, pom_xml.as_deref(), synced_flag && !synced_deps.is_empty());
+
+        let stale = self.stale_poms.contains(&pom_rel)
+            || module.is_some_and(|m| m.stale);
+        let selected = self
+            .tabs
+            .get(tab_id)
+            .and_then(|t| t.selected_key.clone());
+        let zh = self.is_zh();
+        build_snapshot(
+            tab_id,
+            &pom_rel,
+            &project_name,
+            &raw_nodes,
+            effective_synced,
+            stale,
+            &self.ui_state,
+            &self.settings,
+            selected.as_deref(),
+            i18n::strings(zh),
+        )
+    }
+
+    fn push_analyzer_snapshot(&mut self, tab_id: &str, pom_path: &str, ctx: &Invocation) {
+        let snap = self.build_analyzer_snapshot(tab_id, pom_path, ctx);
+        let pom_rel = snap.pom_path.clone();
+        let payload = json!({
+            "op": "snapshot",
+            "tabId": tab_id,
+            "pomPath": pom_rel,
+            "snapshot": snap,
+        });
+        let _ = host::post_view_message(VIEW_ANALYZER, &payload.to_string());
+    }
+
+    fn resolve_pom_for_command(&mut self, ctx: &Invocation) -> Option<String> {
+        let proj = ctx.project();
+        let root = proj.as_ref().and_then(|p| p.root().ok());
+        if let Some(editor) = ctx.editor() {
+            let rel = to_project_rel(&editor.path(), root.as_deref());
+            if rel == "pom.xml" || rel.ends_with("/pom.xml") {
+                return Some(rel);
+            }
+        }
+        let selected = ctx.selected_paths();
+        for sp in &selected {
+            let rel = to_project_rel(sp, root.as_deref());
+            if rel == "pom.xml" || rel.ends_with("/pom.xml") {
+                return Some(rel);
+            }
+        }
+        let proj = proj?;
+        let projects = self.load_projects(&proj);
+        let editor_path = ctx.editor().map(|e| e.path());
+        if let Some(m) = resolve_current_module(&projects, &selected, editor_path.as_deref(), root.as_deref()) {
+            return Some(to_project_rel(&m.pom, root.as_deref()));
+        }
+        if proj.exists("pom.xml").unwrap_or(false) {
+            return Some("pom.xml".to_owned());
+        }
+        None
+    }
+
+    fn resolve_pom_from_text(&mut self, pom_xml_text: &str, ctx: &Invocation) -> Option<String> {
+        let trimmed = pom_xml_text.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let proj = ctx.project()?;
+        let root_path = proj.root().ok();
+        let projects = self.load_projects(&proj);
+        // 1. Exact file content match
+        for m in &projects {
+            let rel = to_project_rel(&m.pom, root_path.as_deref());
+            if let Ok(content) = proj.read_file(&rel)
+                && content.trim() == trimmed
+            {
+                return Some(rel);
+            }
+        }
+        // 2. Artifact/group coordinate match from parsed XML root
+        let static_nodes = pom_xml::parse_static_dependencies(pom_xml_text);
+        if let Some(root) = static_nodes.first()
+            && let Some(m) = projects.iter().find(|m| {
+                !root.artifact.is_empty()
+                    && m.artifact_id == root.artifact
+                    && (root.group.is_empty() || m.group_id == root.group)
+            })
+        {
+            return Some(to_project_rel(&m.pom, root_path.as_deref()));
+        }
+        None
+    }
+
+    fn capture_quick_run_context(&mut self, view_id: &str, is_root: bool, ctx: &Invocation) -> PendingQuickRun {
+        self.refresh_settings();
+        let proj = ctx.project();
+        let root = proj.as_ref().and_then(|p| p.root().ok());
+        let projects = proj.as_ref().map(|p| self.load_projects(p)).unwrap_or_default();
+        let selected = ctx.selected_paths();
+        let editor = ctx.editor();
+        let editor_path = editor.as_ref().map(|e| e.path());
+
+        let current = resolve_current_module(&projects, &selected, editor_path.as_deref(), root.as_deref());
+        let target_module = if is_root {
+            resolve_root_module(&projects, current, root.as_deref())
+        } else {
+            current
+        };
+
+        let test_target = editor.as_ref().and_then(|ed| {
+            let path = ed.path();
+            let doc = ed.document().ok()?;
+            let caret_line = ed
+                .selections()
+                .ok()
+                .and_then(|s| s.first().map(|r| r.end.line))
+                .unwrap_or(0);
+            extract_test_target(&path, &doc.text, caret_line)
+        });
+
+        let (module_pom, module_dir, module_title, module_version, plugins) = match target_module {
+            Some(m) => (
+                Some(to_project_rel(&m.pom, root.as_deref())),
+                Some(to_project_rel(&m.dir, root.as_deref())),
+                format_module_title(m),
+                m.version.clone(),
+                m.plugins.clone(),
+            ),
+            None => {
+                let pom = proj.as_ref().filter(|p| p.exists("pom.xml").unwrap_or(false)).map(|_| "pom.xml".to_owned());
+                let title = root
+                    .as_deref()
+                    .and_then(|r| r.trim_end_matches('/').rsplit('/').next())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Maven Project")
+                    .to_owned();
+                (pom, Some(String::new()), title, String::new(), Vec::new())
+            }
+        };
+
+        let all_module_names = target_module
+            .map(|m| build_macro_context(m, &projects, test_target.as_ref()).1)
+            .unwrap_or_else(|| module_title.clone());
+
+        let info = PendingQuickRun {
+            is_root,
+            module_pom,
+            module_dir,
+            module_title,
+            module_version,
+            all_module_names,
+            plugins,
+            test_target,
+        };
+        self.pending_quick_run.insert(view_id.to_owned(), info.clone());
+        info
+    }
+
+    fn build_quick_run_payload(&mut self, view_id: &str, ctx: &Invocation) -> Value {
+        let is_root = view_id == VIEW_QUICK_RUN_ROOT;
+        let info = self
+            .pending_quick_run
+            .get(view_id)
+            .cloned()
+            .unwrap_or_else(|| self.capture_quick_run_context(view_id, is_root, ctx));
+        let zh = self.is_zh();
+        let plugin_goals: Vec<PluginGoalView> =
+            matching_plugin_goals(&info.plugins, &self.settings.plugin_aware_goals);
+
+        json!({
+            "op": "init",
+            "viewId": view_id,
+            "isRoot": info.is_root,
+            "modulePom": info.module_pom,
+            "moduleDir": info.module_dir,
+            "moduleTitle": info.module_title,
+            "moduleVersion": info.module_version,
+            "allModuleNames": info.all_module_names,
+            "runInTerminal": self.settings.run_in_terminal,
+            "terminalCommand": self.settings.terminal_command,
+            "enableDeleteKey": self.settings.enable_delete_key,
+            "goals": self.settings.goals,
+            "pluginGoals": plugin_goals,
+            "plugins": info.plugins.iter().map(|p| json!({
+                "groupId": p.group_id,
+                "artifactId": p.artifact_id,
+                "version": p.version,
+                "prefix": p.prefix,
+                "goals": p.goals,
+            })).collect::<Vec<_>>(),
+            "aliases": self.settings.aliases,
+            "testTarget": info.test_target,
+            "strings": i18n::strings(zh),
+        })
+    }
+
+    fn execute_maven_command_line(
+        &mut self,
+        view_id: &str,
+        raw_cmd: &str,
+        debug: bool,
+        save_config: bool,
+        config_name: Option<String>,
+        ctx: &Invocation,
+    ) -> Result<(), Error> {
+        let is_root = view_id == VIEW_QUICK_RUN_ROOT;
+        let info = self.capture_quick_run_context(view_id, is_root, ctx);
+        let Some(pom) = info.module_pom.clone() else {
+            return Err(Error::NotFound("No Maven module pom.xml found in workspace".into()));
+        };
+
+        let macro_ctx = MacroContext {
+            module_name: &info.module_title,
+            modules_list: &info.all_module_names,
+            version: &info.module_version,
+            test: info.test_target.as_ref(),
+        };
+        let expanded = expand_command_line(raw_cmd, &self.settings.aliases, &macro_ctx);
+
+        if self.settings.run_in_terminal && !debug && !save_config {
+            let cwd = info
+                .module_dir
+                .clone()
+                .unwrap_or_else(|| parent_dir_rel_of(&pom));
+            let title = format!("{} ({})", self.settings.terminal_command, info.module_title);
+            let cmd = format!("{} {}", self.settings.terminal_command, expanded);
+            return host::run_in_shell(&cwd, Some(&title), &cmd);
+        }
+
+        let goals = tokenize_args(&expanded);
+        if goals.is_empty() {
+            return Err(Error::Invalid("Maven goal command line is empty".into()));
+        }
+        host::run_maven(&MavenRunRequest {
+            pom,
+            goals,
+            debug,
+            name: config_name.or_else(|| Some(format!("{} [{}]", info.module_title, expanded))),
+            save_configuration: save_config,
+        })
+    }
+
+    fn run_test_file_command(&mut self, debug: bool, ctx: &Invocation) -> Result<(), Error> {
+        self.refresh_settings();
+        let editor = ctx
+            .editor()
+            .ok_or_else(|| Error::NotFound("Focus a Java or Kotlin test file first".into()))?;
+        let path = editor.path();
+        let doc = editor.document()?;
+        let caret_line = editor
+            .selections()
+            .ok()
+            .and_then(|s| s.first().map(|r| r.end.line))
+            .unwrap_or(0);
+        let target = extract_test_target(&path, &doc.text, caret_line)
+            .ok_or_else(|| Error::Failed("Active file does not look like a Java/Kotlin test class".into()))?;
+
+        let proj = ctx.project().ok_or_else(|| Error::NotFound("No open project".into()))?;
+        let root = proj.root().ok();
+        let projects = self.load_projects(&proj);
+        let module = resolve_current_module(&projects, &[], Some(&path), root.as_deref())
+            .ok_or_else(|| Error::NotFound("Active test file is not inside a Maven module".into()))?;
+        let pom_rel = to_project_rel(&module.pom, root.as_deref());
+        let dir_rel = to_project_rel(&module.dir, root.as_deref());
+        let cfg = self.inspect_test_config_chain(&pom_rel, ctx);
+        let goals = build_test_file_goals(&cfg, &target, target.method_name.is_some());
+
+        if self.settings.run_in_terminal && !debug {
+            let joined = goals.join(" ");
+            let cmd = format!("{} {joined}", self.settings.terminal_command);
+            return host::run_in_shell(&dir_rel, Some(&format!("Test {}", target.class_name)), &cmd);
+        }
+
+        let label = format!("Test {}", target.class_with_method());
+        host::run_maven(&MavenRunRequest {
+            pom: pom_rel,
+            goals,
+            debug,
+            name: Some(label),
+            save_configuration: false,
+        })
+    }
+
+    fn apply_pom_edit(&mut self, pom_path: &str, range: Range, replacement: String, ctx: &Invocation) -> Result<(), Error> {
+        let root = ctx.project().and_then(|p| p.root().ok());
+        let pom_rel = to_project_rel(pom_path, root.as_deref());
+        if let Some(editor) = ctx.editor()
+            && to_project_rel(&editor.path(), root.as_deref()) == pom_rel
+        {
+            let doc = editor.document()?;
+            editor.apply_edits(doc.version, &[TextEdit { range, text: replacement }])?;
+            return Ok(());
+        }
+        let proj = ctx
+            .project()
+            .ok_or_else(|| Error::NotFound("No open project to edit pom.xml".into()))?;
+        let target_path = if proj.read_file(&pom_rel).is_ok() {
+            pom_rel.clone()
+        } else if let Some(ref r) = root {
+            let abs = format!("{}/{}", norm_path(r), pom_rel);
+            if proj.read_file(&abs).is_ok() { abs } else { pom_rel.clone() }
+        } else {
+            pom_rel.clone()
+        };
+        let current = proj.read_file(&target_path)?;
+        let updated = apply_range_to_string(&current, range, &replacement);
+        proj.write_file(&target_path, &updated)?;
+        Ok(())
+    }
+}
+
+fn parent_dir_rel_of(rel: &str) -> String {
+    let norm = norm_path(rel);
+    norm.rsplit_once('/').map(|(dir, _)| dir.to_owned()).unwrap_or_default()
+}
+
+fn resolve_relative_pom(cur_pom_rel: &str, rel_path: &str) -> String {
+    let base_dir = parent_dir_rel_of(cur_pom_rel);
+    let target = norm_path(rel_path);
+    let mut parts: Vec<&str> = if base_dir.is_empty() {
+        Vec::new()
+    } else {
+        base_dir.split('/').filter(|s| !s.is_empty()).collect()
+    };
+    for seg in target.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    let joined = parts.join("/");
+    if joined == "pom.xml" || joined.ends_with("/pom.xml") {
+        joined
+    } else if joined.is_empty() {
+        "pom.xml".to_owned()
+    } else {
+        format!("{joined}/pom.xml")
+    }
+}
+
+fn position_to_byte_offset(src: &str, pos: Position) -> usize {
+    let mut line = 0u32;
+    let mut line_start = 0usize;
+    if pos.line > 0 {
+        for (idx, b) in src.bytes().enumerate() {
+            if b == b'\n' {
+                line += 1;
+                if line == pos.line {
+                    line_start = idx + 1;
+                    break;
+                }
+            }
+        }
+        if line < pos.line {
+            return src.len();
+        }
+    }
+    let mut utf16 = 0u32;
+    for (rel, ch) in src[line_start..].char_indices() {
+        if ch == '\n' || utf16 >= pos.character {
+            return line_start + rel;
+        }
+        utf16 += ch.len_utf16() as u32;
+    }
+    src.len()
+}
+
+pub fn apply_range_to_string(src: &str, range: Range, replacement: &str) -> String {
+    let start = position_to_byte_offset(src, range.start);
+    let end = position_to_byte_offset(src, range.end).max(start);
+    let mut out = String::with_capacity(src.len() - (end - start) + replacement.len());
+    out.push_str(&src[..start]);
+    out.push_str(replacement);
+    out.push_str(&src[end..]);
+    out
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AnalyzerMsg {
+    op: String,
+    #[serde(default)]
+    tab_id: String,
+    #[serde(default)]
+    pom_path: String,
+    #[serde(default)]
+    pom_xml_text: String,
+    #[serde(default)]
+    doc_version: Option<u64>,
+    #[serde(default)]
+    selected_key: Option<String>,
+    #[serde(default)]
+    view_mode: Option<AnalyzerViewMode>,
+    #[serde(default)]
+    show_group_id: Option<bool>,
+    #[serde(default)]
+    show_size: Option<bool>,
+    #[serde(default)]
+    filter_tree: Option<bool>,
+    #[serde(default)]
+    hide_tests: Option<bool>,
+    #[serde(default)]
+    search: Option<String>,
+    #[serde(default)]
+    commit_search: bool,
+    #[serde(default)]
+    group_id: String,
+    #[serde(default)]
+    artifact_id: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    root_direct_group: Option<String>,
+    #[serde(default)]
+    root_direct_artifact: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuickRunMsg {
+    op: String,
+    #[serde(default)]
+    command_line: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    index: Option<usize>,
+    #[serde(default)]
+    from_index: Option<usize>,
+    #[serde(default)]
+    to_index: Option<usize>,
+    #[serde(default)]
+    debug: bool,
+    #[serde(default)]
+    save_configuration: bool,
+}
+
+impl Plugin for MavenHelperPlugin {
+    fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
+        self.refresh_settings();
+        self.ui_state = AnalyzerUiState::load();
+        let _ = host::subscribe(EventKind::FileOpened);
+        let _ = host::subscribe(EventKind::FileSaved);
+        let _ = host::subscribe(EventKind::BuildSynced);
+        let _ = host::subscribe(EventKind::SettingsChanged);
+        let _ = host::subscribe_paths("file-saved", &["pom.xml", "**/pom.xml"]);
+        Ok(())
+    }
+
+    fn run_command(&mut self, id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
+        match id {
+            "quick-run" => {
+                self.capture_quick_run_context(VIEW_QUICK_RUN, false, ctx);
+                host::reveal_view(VIEW_QUICK_RUN)?;
+                let payload = self.build_quick_run_payload(VIEW_QUICK_RUN, ctx);
+                let _ = host::post_view_message(VIEW_QUICK_RUN, &payload.to_string());
+                Ok(None)
+            }
+            "quick-run-root" => {
+                self.capture_quick_run_context(VIEW_QUICK_RUN_ROOT, true, ctx);
+                host::reveal_view(VIEW_QUICK_RUN_ROOT)?;
+                let payload = self.build_quick_run_payload(VIEW_QUICK_RUN_ROOT, ctx);
+                let _ = host::post_view_message(VIEW_QUICK_RUN_ROOT, &payload.to_string());
+                Ok(None)
+            }
+            "open-dependency-analyzer" => {
+                let pom = self
+                    .resolve_pom_for_command(ctx)
+                    .ok_or_else(|| Error::NotFound("No pom.xml found in current Maven module".into()))?;
+                host::open_location(&pom, 0, 0)?;
+                host::reveal_view(VIEW_ANALYZER)?;
+                Ok(None)
+            }
+            "run-test-file" => {
+                self.run_test_file_command(false, ctx)?;
+                Ok(None)
+            }
+            "debug-test-file" => {
+                self.run_test_file_command(true, ctx)?;
+                Ok(None)
+            }
+            "open-terminal" => {
+                self.refresh_settings();
+                let proj = ctx.project().ok_or_else(|| Error::NotFound("No open project".into()))?;
+                let root = proj.root().ok();
+                let projects = self.load_projects(&proj);
+                let selected = ctx.selected_paths();
+                let editor_path = ctx.editor().map(|e| e.path());
+                let (cwd, title) = match resolve_current_module(&projects, &selected, editor_path.as_deref(), root.as_deref()) {
+                    Some(m) => (to_project_rel(&m.dir, root.as_deref()), format!("Maven: {}", format_module_title(m))),
+                    None => (String::new(), "Maven Terminal".to_owned()),
+                };
+                host::open_shell_in(&cwd, Some(&title))?;
+                Ok(None)
+            }
+            "reimport" => {
+                host::reload_maven()?;
+                Ok(None)
+            }
+            "open-settings" => {
+                host::open_settings(None)?;
+                Ok(None)
+            }
+            other => Err(Error::NotFound(format!("Unknown Maven Helper command: {other}"))),
+        }
+    }
+
+    fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        let mut refresh_analyzers = false;
+        for ev in events {
+            match ev {
+                Event::FileSaved(path) if norm_path(path).ends_with("/pom.xml") || norm_path(path) == "pom.xml" => {
+                    let root = ctx.project().and_then(|p| p.root().ok());
+                    let rel = to_project_rel(path, root.as_deref());
+                    self.stale_poms.insert(rel.clone());
+                    let msg = json!({
+                        "op": "stale",
+                        "pomPath": rel,
+                        "stale": true,
+                    });
+                    let _ = host::post_view_message(VIEW_ANALYZER, &msg.to_string());
+                }
+                Event::Other { kind, data } if kind == "build-synced" => {
+                    if let Ok(v) = serde_json::from_str::<Value>(data)
+                        && v.get("tool").and_then(Value::as_str) == Some("maven")
+                    {
+                        self.stale_poms.clear();
+                        refresh_analyzers = true;
+                    }
+                }
+                Event::Other { kind, .. } if kind == "settings-changed" => {
+                    self.refresh_settings();
+                    refresh_analyzers = true;
+                }
+                _ => {}
+            }
+        }
+        if refresh_analyzers {
+            let tabs: Vec<(String, String)> = self
+                .tabs
+                .iter()
+                .map(|(id, tc)| (id.clone(), tc.pom_path.clone()))
+                .collect();
+            for (tab_id, pom_path) in tabs {
+                self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
+            }
+        }
+    }
+}
+
+impl Views for MavenHelperPlugin {
+    fn render(&mut self, view: &str, _viewport: Option<Viewport>, ctx: &Invocation) -> Result<View, Error> {
+        let label = match view {
+            VIEW_ANALYZER => {
+                let pom = self.resolve_pom_for_command(ctx).unwrap_or_else(|| "pom.xml".into());
+                format!("Dependency Analyzer ({pom})")
+            }
+            VIEW_QUICK_RUN => "Run Maven Goal".into(),
+            VIEW_QUICK_RUN_ROOT => "Run Maven Goal on Root Module".into(),
+            other => format!("Maven Helper: {other}"),
+        };
+        Ok(View::message(&label))
+    }
+
+    fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        let ViewEvent::Message(raw) = event else {
+            return Ok(());
+        };
+
+        if view == VIEW_ANALYZER {
+            let msg: AnalyzerMsg = serde_json::from_str(&raw)
+                .map_err(|e| Error::Invalid(format!("Invalid analyzer message: {e}")))?;
+            let tab_id = if msg.tab_id.is_empty() { "default".to_owned() } else { msg.tab_id.clone() };
+            let root = ctx.project().and_then(|p| p.root().ok());
+            let raw_pom = if !msg.pom_path.is_empty() {
+                msg.pom_path.clone()
+            } else if let Some(prev) = self.tabs.get(&tab_id) {
+                prev.pom_path.clone()
+            } else if let Some(matched) = self.resolve_pom_from_text(&msg.pom_xml_text, ctx) {
+                matched
+            } else {
+                self.resolve_pom_for_command(ctx).unwrap_or_default()
+            };
+            let pom_path = to_project_rel(&raw_pom, root.as_deref());
+
+            if pom_path.is_empty() {
+                return Ok(());
+            }
+
+            let entry = self.tabs.entry(tab_id.clone()).or_insert_with(|| TabContext {
+                pom_path: pom_path.clone(),
+                selected_key: None,
+            });
+            entry.pom_path = pom_path.clone();
+
+            match msg.op.as_str() {
+                "ready" | "init" | "refreshUi" => {
+                    if msg.op == "refreshUi" {
+                        self.stale_poms.remove(&norm_path(&pom_path));
+                    }
+                    self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
+                }
+                "setState" => {
+                    if let Some(vm) = msg.view_mode {
+                        self.ui_state.view_mode = vm;
+                    }
+                    if let Some(v) = msg.show_group_id {
+                        self.ui_state.show_group_id = v;
+                    }
+                    if let Some(v) = msg.show_size {
+                        self.ui_state.show_size = v;
+                    }
+                    if let Some(v) = msg.filter_tree {
+                        self.ui_state.filter_tree = v;
+                    }
+                    if let Some(v) = msg.hide_tests {
+                        self.ui_state.hide_tests = v;
+                    }
+                    if let Some(q) = msg.search {
+                        if msg.commit_search {
+                            self.ui_state.push_search_history(&q);
+                        }
+                        self.ui_state.search = q;
+                    }
+                    self.ui_state.save();
+                    self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
+                }
+                "selectKey" => {
+                    if let Some(tc) = self.tabs.get_mut(&tab_id) {
+                        tc.selected_key = msg.selected_key.clone();
+                    }
+                    self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
+                }
+                "jumpToSource" => {
+                    let target_group = msg
+                        .root_direct_group
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&msg.group_id);
+                    let target_artifact = msg
+                        .root_direct_artifact
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&msg.artifact_id);
+                    let live_xml = (!msg.pom_xml_text.trim().is_empty()).then_some(msg.pom_xml_text.as_str());
+                    let (target_pom, pos) = self
+                        .find_dep_in_pom_chain(
+                            &pom_path,
+                            &msg.group_id,
+                            &msg.artifact_id,
+                            target_group,
+                            target_artifact,
+                            live_xml,
+                            ctx,
+                        )
+                        .unwrap_or_else(|| (pom_path.clone(), Position::new(0, 0)));
+                    host::open_location(&target_pom, pos.line, pos.character)?;
+                }
+                "exclude" => {
+                    let root_group = msg
+                        .root_direct_group
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| Error::Invalid("Missing direct parent dependency groupId for Exclude".into()))?;
+                    let root_artifact = msg
+                        .root_direct_artifact
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| Error::Invalid("Missing direct parent dependency artifactId for Exclude".into()))?;
+                    let use_doc_bridge = msg.doc_version.is_some() && !msg.pom_xml_text.trim().is_empty();
+                    let xml = if use_doc_bridge {
+                        msg.pom_xml_text.clone()
+                    } else {
+                        self.read_pom_text(&pom_path, Some(ctx))
+                            .ok_or_else(|| Error::NotFound(format!("Could not read {pom_path}")))?
+                    };
+                    match build_exclude_edit(&xml, root_group, root_artifact, &msg.group_id, &msg.artifact_id) {
+                        Ok(Some((range, replacement))) => {
+                            if let Some(version) = msg.doc_version.filter(|_| use_doc_bridge) {
+                                let (from, to) = range_to_utf16_offsets(&xml, range);
+                                let payload = json!({
+                                    "op": "applyDocumentEdit",
+                                    "tabId": tab_id,
+                                    "pomPath": pom_path,
+                                    "version": version,
+                                    "from": from,
+                                    "to": to,
+                                    "insert": replacement,
+                                });
+                                let _ = host::post_view_message(VIEW_ANALYZER, &payload.to_string());
+                            } else {
+                                self.apply_pom_edit(&pom_path, range, replacement, ctx)?;
+                                self.stale_poms.insert(norm_path(&pom_path));
+                                self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
+                            }
+                        }
+                        Ok(None) => {
+                            host::notify(
+                                NotificationLevel::Info,
+                                "Maven Helper",
+                                &format!("{}:{} is already excluded.", msg.group_id, msg.artifact_id),
+                            );
+                        }
+                        Err(e) => {
+                            host::notify(NotificationLevel::Warning, "Maven Helper", &e);
+                        }
+                    }
+                }
+                "removeDependency" => {
+                    let use_doc_bridge = msg.doc_version.is_some() && !msg.pom_xml_text.trim().is_empty();
+                    let xml = if use_doc_bridge {
+                        msg.pom_xml_text.clone()
+                    } else {
+                        self.read_pom_text(&pom_path, Some(ctx))
+                            .ok_or_else(|| Error::NotFound(format!("Could not read {pom_path}")))?
+                    };
+                    match build_remove_dependency_edit(&xml, &msg.group_id, &msg.artifact_id) {
+                        Ok(Some((range, replacement))) => {
+                            if let Some(version) = msg.doc_version.filter(|_| use_doc_bridge) {
+                                let (from, to) = range_to_utf16_offsets(&xml, range);
+                                let payload = json!({
+                                    "op": "applyDocumentEdit",
+                                    "tabId": tab_id,
+                                    "pomPath": pom_path,
+                                    "version": version,
+                                    "from": from,
+                                    "to": to,
+                                    "insert": replacement,
+                                });
+                                let _ = host::post_view_message(VIEW_ANALYZER, &payload.to_string());
+                            } else {
+                                self.apply_pom_edit(&pom_path, range, replacement, ctx)?;
+                                self.stale_poms.insert(norm_path(&pom_path));
+                                self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
+                            }
+                        }
+                        Ok(None) => {
+                            host::notify(
+                                NotificationLevel::Info,
+                                "Maven Helper",
+                                &format!("Direct dependency {}:{} was not found in {}", msg.group_id, msg.artifact_id, pom_path),
+                            );
+                        }
+                        Err(e) => {
+                            host::notify(NotificationLevel::Warning, "Maven Helper", &e);
+                        }
+                    }
+                }
+                "copyCoordinates" => {
+                    let text = if msg.version.is_empty() {
+                        format!("{}:{}", msg.group_id, msg.artifact_id)
+                    } else {
+                        format!("{}:{}:{}", msg.group_id, msg.artifact_id, msg.version)
+                    };
+                    host::copy_to_clipboard(&text)?;
+                }
+                "reimport" => {
+                    host::reload_maven()?;
+                }
+                "openSettings" => {
+                    host::open_settings(None)?;
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+
+        if view == VIEW_QUICK_RUN || view == VIEW_QUICK_RUN_ROOT {
+            let msg: QuickRunMsg = serde_json::from_str(&raw)
+                .map_err(|e| Error::Invalid(format!("Invalid quick-run message: {e}")))?;
+            let is_root = view == VIEW_QUICK_RUN_ROOT;
+            match msg.op.as_str() {
+                "ready" => {
+                    let payload = self.build_quick_run_payload(view, ctx);
+                    let _ = host::post_view_message(view, &payload.to_string());
+                }
+                "runGoal" => {
+                    let name = (!msg.name.trim().is_empty()).then(|| msg.name.clone());
+                    self.execute_maven_command_line(
+                        view,
+                        &msg.command_line,
+                        msg.debug,
+                        msg.save_configuration,
+                        name,
+                        ctx,
+                    )?;
+                }
+                "runTestFile" => {
+                    self.run_test_file_command(msg.debug, ctx)?;
+                }
+                "saveGoal" => {
+                    let cmd = msg.command_line.trim();
+                    if !cmd.is_empty() {
+                        let entry = GoalEntry {
+                            command_line: cmd.to_owned(),
+                            name: msg.name.trim().to_owned(),
+                        };
+                        match msg.index {
+                            Some(i) if i < self.settings.goals.len() => self.settings.goals[i] = entry,
+                            _ => self.settings.goals.push(entry),
+                        }
+                        save_stored_goals(&self.settings.goals);
+                        let payload = self.build_quick_run_payload(view, ctx);
+                        let _ = host::post_view_message(view, &payload.to_string());
+                    }
+                }
+                "deleteGoal" => {
+                    if let Some(idx) = msg.index
+                        && idx < self.settings.goals.len()
+                    {
+                        self.settings.goals.remove(idx);
+                        save_stored_goals(&self.settings.goals);
+                        let payload = self.build_quick_run_payload(view, ctx);
+                        let _ = host::post_view_message(view, &payload.to_string());
+                    }
+                }
+                "moveGoal" => {
+                    if let (Some(from), Some(to)) = (msg.from_index, msg.to_index)
+                        && from < self.settings.goals.len()
+                        && to < self.settings.goals.len()
+                        && from != to
+                    {
+                        let item = self.settings.goals.remove(from);
+                        self.settings.goals.insert(to, item);
+                        save_stored_goals(&self.settings.goals);
+                        let payload = self.build_quick_run_payload(view, ctx);
+                        let _ = host::post_view_message(view, &payload.to_string());
+                    }
+                }
+                "openTerminal" => {
+                    let info = self.capture_quick_run_context(view, is_root, ctx);
+                    let cwd = info.module_dir.unwrap_or_default();
+                    host::open_shell_in(&cwd, Some(&format!("Maven: {}", info.module_title)))?;
+                }
+                "reimport" => {
+                    host::reload_maven()?;
+                }
+                "openSettings" => {
+                    host::open_settings(None)?;
+                }
+                _ => {}
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl RunAnything for MavenHelperPlugin {
+    fn suggest(&mut self, _project: &str, prefix: &str, text: &str) -> Vec<RunAnythingItem> {
+        let query = text.strip_prefix(prefix).unwrap_or(text).trim().to_ascii_lowercase();
+        let mut items = Vec::new();
+        for g in &self.settings.goals {
+            if query.is_empty()
+                || g.command_line.to_ascii_lowercase().contains(&query)
+                || g.name.to_ascii_lowercase().contains(&query)
+            {
+                items.push(RunAnythingItem {
+                    label: format!("{prefix} {}", g.command_line),
+                    detail: (!g.name.is_empty() && g.name != g.command_line).then(|| g.name.clone()),
+                    line: Some(format!("{prefix} {}", g.command_line)),
+                });
+            }
+        }
+        let builtins = [
+            ("reimport", "Reimport Maven Projects"),
+            ("terminal", "Open Terminal at Maven Module Path"),
+            ("analyzer", "Open Dependency Analyzer"),
+        ];
+        for (cmd, desc) in builtins {
+            if query.is_empty() || cmd.contains(&query) {
+                items.push(RunAnythingItem {
+                    label: format!("{prefix} {cmd}"),
+                    detail: Some(desc.into()),
+                    line: Some(format!("{prefix} {cmd}")),
+                });
+            }
+        }
+        items
+    }
+
+    fn run(&mut self, project: &str, prefix: &str, line: &str) -> bool {
+        let rest = line.strip_prefix(prefix).unwrap_or(line).trim();
+        if rest.is_empty() {
+            return false;
+        }
+        let projects = self.cached_projects.get(&norm_path(project));
+        let root_module = projects.and_then(|ps| resolve_root_module(ps, ps.first(), Some(project)));
+        let pom = root_module
+            .map(|m| to_project_rel(&m.pom, Some(project)))
+            .unwrap_or_else(|| "pom.xml".to_owned());
+        let dir = root_module
+            .map(|m| to_project_rel(&m.dir, Some(project)))
+            .unwrap_or_default();
+
+        match rest {
+            "reimport" => host::reload_maven().is_ok(),
+            "terminal" => host::open_shell_in(&dir, Some("Maven Terminal")).is_ok(),
+            "analyzer" => {
+                let _ = host::open_location(&pom, 0, 0);
+                host::reveal_view(VIEW_ANALYZER).is_ok()
+            }
+            _ => {
+                if self.settings.run_in_terminal {
+                    let cmd = format!("{} {rest}", self.settings.terminal_command);
+                    return host::run_in_shell(&dir, Some("Maven Helper"), &cmd).is_ok();
+                }
+                let goals = tokenize_args(rest);
+                if goals.is_empty() {
+                    return false;
+                }
+                host::run_maven(&MavenRunRequest {
+                    pom,
+                    goals,
+                    debug: false,
+                    name: Some(format!("mh {rest}")),
+                    save_configuration: false,
+                })
+                .is_ok()
+            }
+        }
+    }
+}
+
+register_plugin!(MavenHelperPlugin, views, run_anything);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openidea_plugin::mock::MockHost;
+    use openidea_plugin::{DependencyStatus, MavenDependencyNode, MavenPluginInfo, MavenProjectInfo};
+
+    fn dep(g: &str, a: &str, v: &str, scope: &str, parent: Option<u32>) -> MavenDependencyNode {
+        MavenDependencyNode {
+            group: g.into(),
+            artifact: a.into(),
+            version: v.into(),
+            kind: "jar".into(),
+            classifier: None,
+            scope: scope.into(),
+            optional: false,
+            status: DependencyStatus::Resolved,
+            requested_version: None,
+            size_bytes: Some(1024),
+            parent,
+        }
+    }
+
+    #[test]
+    fn pom_exclude_and_remove_edits_preserve_structure() {
+        let pom = "\
+<project>
+    <groupId>com.example</groupId>
+    <artifactId>app</artifactId>
+    <version>1.0.0</version>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+            <version>3.2.0</version>
+        </dependency>
+    </dependencies>
+</project>
+";
+        let (range, repl) = build_exclude_edit(
+            pom,
+            "org.springframework.boot",
+            "spring-boot-starter-web",
+            "ch.qos.logback",
+            "logback-classic",
+        )
+        .unwrap()
+        .expect("should produce exclusions edit");
+        let after_exclude = apply_range_to_string(pom, range, &repl);
+        assert!(after_exclude.contains("<exclusions>"));
+        assert!(after_exclude.contains("<groupId>ch.qos.logback</groupId>"));
+        assert!(after_exclude.contains("<artifactId>logback-classic</artifactId>"));
+
+        // Second exclude appends into existing <exclusions> and skips duplicates
+        assert!(build_exclude_edit(
+            &after_exclude,
+            "org.springframework.boot",
+            "spring-boot-starter-web",
+            "ch.qos.logback",
+            "logback-classic",
+        )
+        .unwrap()
+        .is_none());
+
+        let (r2, rep2) = build_exclude_edit(
+            &after_exclude,
+            "org.springframework.boot",
+            "spring-boot-starter-web",
+            "org.slf4j",
+            "slf4j-api",
+        )
+        .unwrap()
+        .expect("second exclusion");
+        let after_second = apply_range_to_string(&after_exclude, r2, &rep2);
+        assert_eq!(after_second.matches("<exclusions>").count(), 1);
+        assert_eq!(after_second.matches("<exclusion>").count(), 2);
+
+        let (rm_range, rm_repl) = build_remove_dependency_edit(
+            &after_second,
+            "org.springframework.boot",
+            "spring-boot-starter-web",
+        )
+        .unwrap()
+        .expect("remove edit");
+        let after_remove = apply_range_to_string(&after_second, rm_range, &rm_repl);
+        assert!(!after_remove.contains("spring-boot-starter-web"));
+    }
+
+    #[test]
+    fn analyzer_detects_conflicts_hides_tests_and_builds_reverse_paths() {
+        let mut nodes = vec![
+            dep("com.example", "app", "1.0", "", None),
+            dep("org.springframework", "spring-web", "6.1.0", "compile", Some(0)),
+            dep("org.slf4j", "slf4j-api", "2.0.12", "compile", Some(1)),
+            dep("com.example", "helper-test", "1.0.0", "test", Some(0)),
+        ];
+        let mut conflict = dep("org.slf4j", "slf4j-api", "2.0.12", "test", Some(3));
+        conflict.status = DependencyStatus::OmittedForConflict;
+        conflict.requested_version = Some("1.7.36".into());
+        conflict.size_bytes = Some(4096);
+        nodes.push(conflict);
+
+        let settings = Settings::default();
+        let mut state = AnalyzerUiState {
+            view_mode: AnalyzerViewMode::Conflicts,
+            hide_tests: false,
+            show_size: true,
+            ..Default::default()
+        };
+        let snap = build_snapshot(
+            "t1",
+            "/proj/pom.xml",
+            "app",
+            &nodes,
+            true,
+            false,
+            &state,
+            &settings,
+            Some("org.slf4j:slf4j-api"),
+            i18n::strings(false),
+        );
+        assert_eq!(snap.counts.conflict_count, 1);
+        assert_eq!(snap.items[0].artifact_id, "slf4j-api");
+        assert_eq!(snap.items[0].winning_version, "2.0.12");
+        assert_eq!(snap.items[0].conflicting_versions, vec!["1.7.36".to_owned()]);
+        // Reverse tree: root = slf4j-api -> children include spring-web (compile) and helper-test (test)
+        assert_eq!(snap.usage_tree.len(), 2);
+
+        // Enabling Hide Test Scope removes the test-scoped conflict branch
+        state.hide_tests = true;
+        let filtered = build_snapshot(
+            "t1",
+            "/proj/pom.xml",
+            "app",
+            &nodes,
+            true,
+            false,
+            &state,
+            &settings,
+            None,
+            i18n::strings(false),
+        );
+        assert_eq!(filtered.counts.conflict_count, 0);
+        assert!(filtered.items.is_empty());
+    }
+
+    #[test]
+    fn goals_macro_and_test_file_extraction() {
+        let java = "\
+package com.example.service;
+
+import org.junit.jupiter.api.Test;
+
+public class UserServiceTest {
+    @Test
+    void loadsUserById() {
+        assert true;
+    }
+}
+";
+        let target = extract_test_target("/proj/src/test/java/com/example/service/UserServiceTest.java", java, 7)
+            .expect("test target");
+        assert_eq!(target.class_name, "UserServiceTest");
+        assert_eq!(target.full_class_name, "com.example.service.UserServiceTest");
+        assert_eq!(target.method_name.as_deref(), Some("loadsUserById"));
+
+        let aliases = vec![settings::AliasEntry {
+            from: "fastinstall".into(),
+            to: "clean install -T 1C -DskipTests".into(),
+        }];
+        let ctx = MacroContext {
+            module_name: "core-api",
+            modules_list: "root,core-api",
+            version: "1.2.3",
+            test: Some(&target),
+        };
+        assert_eq!(
+            expand_command_line("fastinstall -pl $moduleName$ -Dtest=$classWithMethod$", &aliases, &ctx),
+            "clean install -T 1C -DskipTests -pl core-api -Dtest=com.example.service.UserServiceTest#loadsUserById".replace("com.example.service.", "")
+        );
+        assert_eq!(
+            expand_command_line("-Dtest=$fullClassWithMethod$", &[], &ctx),
+            "-Dtest=com.example.service.UserServiceTest#loadsUserById"
+        );
+    }
+
+    #[test]
+    fn mock_host_end_to_end_commands_and_views() {
+        let host = MockHost::install();
+        host.set_project_root(Some("/proj"));
+        let pom_text = "\
+<project>
+  <groupId>com.example</groupId>
+  <artifactId>root</artifactId>
+  <version>1.0.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-lang3</artifactId>
+      <version>3.14.0</version>
+    </dependency>
+  </dependencies>
+</project>
+";
+        host.add_file("/proj/pom.xml", pom_text);
+        host.set_maven_projects(vec![MavenProjectInfo {
+            pom: "pom.xml".into(),
+            dir: String::new(),
+            group_id: "com.example".into(),
+            artifact_id: "root".into(),
+            version: "1.0.0".into(),
+            packaging: "jar".into(),
+            display_name: "root".into(),
+            parent: None,
+            modules: vec![],
+            aggregated: true,
+            plugins: vec![MavenPluginInfo {
+                group_id: "org.springframework.boot".into(),
+                artifact_id: "spring-boot-maven-plugin".into(),
+                version: Some("3.2.0".into()),
+                prefix: "spring-boot".into(),
+                goals: vec!["run".into()],
+            }],
+            profiles: vec![],
+            synced: true,
+            stale: false,
+        }]);
+        host.set_maven_dependencies(
+            "pom.xml",
+            vec![
+                dep("com.example", "root", "1.0.0", "", None),
+                dep("org.apache.commons", "commons-lang3", "3.14.0", "compile", Some(0)),
+            ],
+        );
+
+        let mut plugin = MavenHelperPlugin::default();
+        plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        let inv = host.invocation();
+
+        // Trigger Quick Run popup
+        plugin.run_command("quick-run", &inv, None).unwrap();
+        assert_eq!(host.revealed_views(), vec![VIEW_QUICK_RUN.to_owned()]);
+
+        // Execute a goal from the popup WebView
+        plugin
+            .handle(
+                VIEW_QUICK_RUN,
+                ViewEvent::Message(r#"{"op":"runGoal","commandLine":"spring-boot:run","name":"Boot"}"#.into()),
+                &inv,
+            )
+            .unwrap();
+        assert_eq!(host.maven_runs().len(), 1);
+        assert_eq!(host.maven_runs()[0].goals, vec!["spring-boot:run"]);
+
+        // Analyzer Jump to Source & Exclude/Remove roundtrip
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(
+                    r#"{"op":"ready","tabId":"tab1","pomPath":"/proj/pom.xml"}"#.into(),
+                ),
+                &inv,
+            )
+            .unwrap();
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(
+                    r#"{"op":"jumpToSource","tabId":"tab1","pomPath":"/proj/pom.xml","groupId":"org.apache.commons","artifactId":"commons-lang3"}"#.into(),
+                ),
+                &inv,
+            )
+            .unwrap();
+        assert!(!host.opened_locations().is_empty());
+
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(
+                    r#"{"op":"exclude","tabId":"tab1","pomPath":"/proj/pom.xml","groupId":"ch.qos.logback","artifactId":"logback-classic","rootDirectGroup":"org.apache.commons","rootDirectArtifact":"commons-lang3"}"#.into(),
+                ),
+                &inv,
+            )
+            .unwrap();
+        let updated_pom = inv.project().unwrap().read_file("/proj/pom.xml").unwrap();
+        assert!(updated_pom.contains("<artifactId>logback-classic</artifactId>"));
+
+        // Run Anything
+        let sugg = plugin.suggest("/proj", "mh", "mh clean");
+        assert!(!sugg.is_empty());
+        assert!(plugin.run("/proj", "mh", "mh reimport"));
+        assert_eq!(host.maven_reloads(), 1);
+
+        // Open Terminal & Run Test File (relative dirs)
+        plugin.run_command("open-terminal", &inv, None).unwrap();
+        assert_eq!(host.shell_opens().len(), 1);
+        assert_eq!(host.shell_opens()[0].0, "");
+
+        let test_src = "\
+package com.example;
+import org.junit.jupiter.api.Test;
+class AppTest {
+  @Test
+  void works() {}
+}
+";
+        host.open_editor("/proj/src/test/java/com/example/AppTest.java", "java", test_src, &[(4, 4, 4, 4)]);
+        let inv2 = host.invocation();
+        plugin.run_command("run-test-file", &inv2, None).unwrap();
+        let last_run = host.maven_runs().pop().unwrap();
+        assert_eq!(last_run.pom, "pom.xml");
+        assert_eq!(last_run.goals[0], "test-compile");
+        assert_eq!(last_run.goals[1], "surefire:test");
+        assert_eq!(last_run.goals[2], "-Dtest=com.example.AppTest#works");
+        assert!(!last_run.debug);
+
+        // FileSaved -> stale -> BuildSynced -> refreshed (normalized to project-relative)
+        plugin.handle_events(&[Event::FileSaved("/proj/pom.xml".into())], &inv2);
+        assert!(plugin.stale_poms.contains("pom.xml"));
+        plugin.handle_events(
+            &[Event::Other { kind: "build-synced".into(), data: r#"{"tool":"maven","ok":true}"#.into() }],
+            &inv2,
+        );
+        assert!(!plugin.stale_poms.contains("pom.xml"));
+
+        // Remove Dependency removes <dependency> block cleanly
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(
+                    r#"{"op":"removeDependency","tabId":"tab1","pomPath":"pom.xml","groupId":"org.apache.commons","artifactId":"commons-lang3"}"#.into(),
+                ),
+                &inv,
+            )
+            .unwrap();
+        let after_rm = inv.project().unwrap().read_file("pom.xml").unwrap();
+        assert!(!after_rm.contains("commons-lang3"));
+    }
+
+    #[test]
+    fn resolves_multimodule_relative_paths_parent_pom_jump_doc_edits_and_goal_reorder() {
+        let host = MockHost::install();
+        host.set_project_root(Some("/repo"));
+        let root_pom = "\
+<project>
+  <groupId>com.example</groupId>
+  <artifactId>parent</artifactId>
+  <version>1.0</version>
+  <properties><skipTests>true</skipTests></properties>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.google.guava</groupId>
+        <artifactId>guava</artifactId>
+        <version>33.0.0-jre</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>
+";
+        let sub_pom = "\
+<project>
+  <parent>
+    <groupId>com.example</groupId>
+    <artifactId>parent</artifactId>
+    <version>1.0</version>
+  </parent>
+  <artifactId>service-b</artifactId>
+  <profiles>
+    <profile>
+      <id>dev</id>
+      <dependencies>
+        <dependency>
+          <groupId>org.slf4j</groupId>
+          <artifactId>slf4j-api</artifactId>
+          <version>2.0.12</version>
+        </dependency>
+      </dependencies>
+    </profile>
+  </profiles>
+</project>
+";
+        host.add_file("pom.xml", root_pom);
+        host.add_file("service-b/pom.xml", sub_pom);
+        host.set_maven_projects(vec![
+            MavenProjectInfo {
+                pom: "pom.xml".into(),
+                dir: String::new(),
+                group_id: "com.example".into(),
+                artifact_id: "parent".into(),
+                version: "1.0".into(),
+                packaging: "pom".into(),
+                display_name: "parent".into(),
+                parent: None,
+                modules: vec!["service-b/pom.xml".into()],
+                aggregated: true,
+                plugins: vec![],
+                profiles: vec![],
+                synced: true,
+                stale: false,
+            },
+            MavenProjectInfo {
+                pom: "service-b/pom.xml".into(),
+                dir: "service-b".into(),
+                group_id: "com.example".into(),
+                artifact_id: "service-b".into(),
+                version: "1.0".into(),
+                packaging: "jar".into(),
+                display_name: "service-b".into(),
+                parent: Some("com.example:parent:1.0".into()),
+                modules: vec![],
+                aggregated: false,
+                plugins: vec![],
+                profiles: vec!["dev".into()],
+                synced: true,
+                stale: false,
+            },
+        ]);
+
+        let mut plugin = MavenHelperPlugin::default();
+        plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        let test_src = "package com.example;\nclass SubTest { @org.junit.jupiter.api.Test void ok() {} }\n";
+        host.open_editor("/repo/service-b/src/test/java/com/example/SubTest.java", "java", test_src, &[(1, 35, 1, 35)]);
+        let inv = host.invocation();
+
+        // Absolute editor path inside submodule must resolve to `service-b/pom.xml` + inherit parent <skipTests>!
+        plugin.run_command("run-test-file", &inv, None).unwrap();
+        let req = host.maven_runs().pop().unwrap();
+        assert_eq!(req.pom, "service-b/pom.xml");
+        assert!(req.goals.iter().any(|g| g == "-DskipTests=false"));
+
+        // Ready with pomXmlText matches `service-b/pom.xml` relative path
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(serde_json::json!({"op":"ready","tabId":"tab-b","pomXmlText":sub_pom}).to_string()),
+                &inv,
+            )
+            .unwrap();
+        assert_eq!(plugin.tabs.get("tab-b").map(|t| t.pom_path.as_str()), Some("service-b/pom.xml"));
+
+        // Jump to Source for inherited guava resolves up to parent `pom.xml`!
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(r#"{"op":"jumpToSource","tabId":"tab-b","groupId":"com.google.guava","artifactId":"guava"}"#.into()),
+                &inv,
+            )
+            .unwrap();
+        assert_eq!(host.opened_locations().last().unwrap().0, "pom.xml");
+
+        // Exclude with docVersion emits `applyDocumentEdit` back to WebView instead of bypassing document!
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(serde_json::json!({
+                    "op": "exclude",
+                    "tabId": "tab-b",
+                    "docVersion": 7,
+                    "pomXmlText": sub_pom,
+                    "groupId": "ch.qos.logback",
+                    "artifactId": "logback-classic",
+                    "rootDirectGroup": "org.slf4j",
+                    "rootDirectArtifact": "slf4j-api"
+                }).to_string()),
+                &inv,
+            )
+            .unwrap();
+        let msgs = host.view_messages();
+        let last_msg = &msgs.last().unwrap().1;
+        assert!(last_msg.contains(r#""op":"applyDocumentEdit""#));
+        assert!(last_msg.contains(r#""version":7"#));
+
+        // moveGoal reorders persisted goals, and changing Settings `goals` supersedes stale storage!
+        let before_second = plugin.settings.goals[1].command_line.clone();
+        plugin
+            .handle(VIEW_QUICK_RUN, ViewEvent::Message(r#"{"op":"moveGoal","fromIndex":1,"toIndex":0}"#.into()), &inv)
+            .unwrap();
+        assert_eq!(plugin.settings.goals[0].command_line, before_second);
+
+        host.set_setting("goals", r#"[{"commandLine":"verify","name":"verify"}]"#);
+        plugin.refresh_settings();
+        assert_eq!(plugin.settings.goals.len(), 1);
+        assert_eq!(plugin.settings.goals[0].command_line, "verify");
+    }
+}

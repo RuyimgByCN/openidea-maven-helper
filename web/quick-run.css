@@ -1,0 +1,333 @@
+:root {
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--openidea-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  font-size: 13px;
+  color: var(--openidea-fg, #d4d4d4);
+  background: var(--openidea-bg-elevated, #252526);
+  user-select: none;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.popup {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.25));
+}
+
+.hdr-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.title {
+  font-weight: 600;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.16);
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge-term {
+  color: var(--openidea-accent, #3574f0);
+  background: rgba(53, 116, 240, 0.16);
+}
+
+.hdr-acts {
+  display: flex;
+  gap: 4px;
+}
+
+.icon-btn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.icon-btn:hover {
+  opacity: 1;
+  background: var(--openidea-hover-bg, rgba(128, 128, 128, 0.16));
+}
+
+.list-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.search-wrap {
+  padding: 8px 10px 6px;
+}
+
+.search-wrap input {
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.35));
+  border-radius: 5px;
+  background: var(--openidea-input-bg, rgba(0, 0, 0, 0.14));
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+.search-wrap input:focus {
+  border-color: var(--openidea-accent, #3574f0);
+}
+
+.items-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 6px 6px;
+}
+
+.section-hdr {
+  padding: 6px 8px 3px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.6;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.item-row:hover {
+  background: var(--openidea-hover-bg, rgba(128, 128, 128, 0.14));
+}
+
+.item-row.active {
+  background: var(--openidea-selection-bg, rgba(53, 116, 240, 0.28));
+}
+
+.item-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.item-label {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-sub {
+  font-size: 11px;
+  opacity: 0.68;
+  font-family: var(--openidea-font-mono, ui-monospace, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-acts {
+  display: inline-flex;
+  gap: 4px;
+  opacity: 0.78;
+  flex-shrink: 0;
+}
+
+.mini-btn {
+  border: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.3));
+  background: transparent;
+  color: inherit;
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.mini-btn:hover {
+  background: var(--openidea-hover-bg, rgba(128, 128, 128, 0.2));
+}
+
+.ftr {
+  padding: 6px 12px;
+  border-top: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.22));
+  font-size: 11px;
+  opacity: 0.68;
+}
+
+.empty {
+  padding: 20px 10px;
+  text-align: center;
+  opacity: 0.65;
+}
+
+/* Inline Goal Editor / Edit & Run */
+.editor-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field label {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+
+.field input {
+  height: 29px;
+  padding: 0 9px;
+  border: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.38));
+  border-radius: 5px;
+  background: var(--openidea-input-bg, rgba(0, 0, 0, 0.14));
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+.field input:focus {
+  border-color: var(--openidea-accent, #3574f0);
+}
+
+.macros-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.macros-title {
+  font-size: 11.5px;
+  opacity: 0.72;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.chip {
+  font-family: var(--openidea-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.35));
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.chip:hover {
+  border-color: var(--openidea-accent, #3574f0);
+  background: rgba(53, 116, 240, 0.14);
+}
+
+.preview-box {
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.25));
+  background: rgba(128, 128, 128, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.preview-lbl {
+  font-size: 11px;
+  opacity: 0.68;
+}
+
+.preview-code {
+  font-family: var(--openidea-font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.editor-btns {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.btn {
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.35));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--openidea-hover-bg, rgba(128, 128, 128, 0.18));
+}
+
+.btn-primary {
+  background: var(--openidea-accent, #3574f0);
+  border-color: var(--openidea-accent, #3574f0);
+  color: #ffffff;
+  font-weight: 500;
+}
+
+.btn-primary:hover {
+  filter: brightness(1.06);
+  background: var(--openidea-accent, #3574f0);
+}

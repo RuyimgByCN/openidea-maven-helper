@@ -1,0 +1,236 @@
+id = "ruyimg.maven-helper"
+name = "Maven Helper"
+version = "1.0.0"
+description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
+description-file = "DESCRIPTION.md"
+authors = ["ruyimg"]
+homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
+license = "Apache-2.0"
+change-notes = "1.0.0 — Initial release: faithful port of JetBrains Maven Helper (Dependency Analyzer pom.xml tab, Quick Run / Root Module popups with SpeedSearch & macro aliases, Test File Run/Debug with Surefire/Failsafe inspection, Open Terminal / mvnd execution, and `mh` Run Anything integration)."
+change-notes-file = "CHANGELOG.md"
+categories = ["tools", "frameworks"]
+engines.openidea = "^1.22"
+wasm = "dist/plugin.wasm"
+icon = "icons/maven_helper.svg"
+icon-dark = "icons/maven_helper_dark.svg"
+activation = [
+  "on-view:dependency-analyzer",
+  "on-view:quick-run",
+  "on-view:quick-run-root",
+  "on-command:*",
+  "on-event:file-opened",
+  "on-event:file-saved",
+  "on-event:build-synced",
+  "on-event:settings-changed",
+]
+
+[capabilities]
+required = [
+  "project.read",
+  "project.write",
+  "editor.read",
+  "editor.write",
+  "build.read",
+  "build.run",
+  "storage",
+  "events",
+  "clipboard",
+]
+
+[capabilities.reasons]
+"project.read" = "Read pom.xml files, module directories, and Java/Kotlin source files for dependency analysis and goal macro expansion."
+"project.write" = "Insert <exclusions> or remove <dependency> elements in non-open pom.xml files from Dependency Analyzer."
+"editor.read" = "Inspect active Java/Kotlin/pom.xml documents, caret position (for test methods), and selection context."
+"editor.write" = "Apply shared-undo edits when excluding or removing dependencies in an open pom.xml editor."
+"build.read" = "Inspect synced Maven modules, dependency trees, omitted conflict nodes, artifact sizes, and declared plugins."
+"build.run" = "Execute Maven goals, Debug builds, Run Test File, Reload Maven Projects, and Open Terminal commands."
+"storage" = "Persist Analyzer toggles, search history, custom goals, plugin-aware goals, and aliases."
+"events" = "Track pom.xml saves, Maven build sync completions, settings updates, and editor opens."
+"clipboard" = "Copy dependency coordinates (<groupId>:<artifactId>:<version>) from Dependency Analyzer."
+
+[[contributes.commands]]
+id = "quick-run"
+title = "Run Maven Goal..."
+
+[[contributes.commands]]
+id = "quick-run-root"
+title = "Run Maven Goal on Root Module..."
+
+[[contributes.commands]]
+id = "open-dependency-analyzer"
+title = "Maven Helper: Open Dependency Analyzer"
+
+[[contributes.commands]]
+id = "run-test-file"
+title = "Maven Helper: Run Test File"
+
+[[contributes.commands]]
+id = "debug-test-file"
+title = "Maven Helper: Debug Test File"
+
+[[contributes.commands]]
+id = "open-terminal"
+title = "Open Terminal at Current Maven Module Path"
+
+[[contributes.commands]]
+id = "reimport"
+title = "Maven Helper: Reimport Maven Projects"
+
+[[contributes.commands]]
+id = "open-settings"
+title = "Maven Helper: Open Settings"
+
+[[contributes.keymaps]]
+command = "quick-run"
+key = "Ctrl+Alt+R"
+mac = "Meta+Alt+R"
+
+[[contributes.keymaps]]
+command = "quick-run-root"
+key = "Ctrl+Shift+Alt+R"
+mac = "Meta+Shift+Alt+R"
+
+[[contributes.menus]]
+menu = "editor.context"
+submenu = "Maven Helper"
+command = "quick-run"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "editor.context"
+submenu = "Maven Helper"
+command = "quick-run-root"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "editor.context"
+submenu = "Maven Helper"
+command = "run-test-file"
+when = "projectOpen && build.maven && (editorLang == java || editorLang == kotlin)"
+
+[[contributes.menus]]
+menu = "editor.context"
+submenu = "Maven Helper"
+command = "debug-test-file"
+when = "projectOpen && build.maven && (editorLang == java || editorLang == kotlin)"
+
+[[contributes.menus]]
+menu = "editor.context"
+submenu = "Maven Helper"
+command = "open-terminal"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "editor.context"
+submenu = "Maven Helper"
+command = "open-dependency-analyzer"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "editor.context"
+submenu = "Maven Helper"
+command = "reimport"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "projectView.context"
+submenu = "Maven Helper"
+command = "quick-run"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "projectView.context"
+submenu = "Maven Helper"
+command = "quick-run-root"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "projectView.context"
+submenu = "Maven Helper"
+command = "open-terminal"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "projectView.context"
+submenu = "Maven Helper"
+command = "open-dependency-analyzer"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "projectView.context"
+submenu = "Maven Helper"
+command = "reimport"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "editorTab.context"
+submenu = "Maven Helper"
+command = "quick-run"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "editorTab.context"
+submenu = "Maven Helper"
+command = "open-dependency-analyzer"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "tools"
+command = "quick-run"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "tools"
+command = "quick-run-root"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "tools"
+command = "open-dependency-analyzer"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "tools"
+command = "open-terminal"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "tools"
+command = "reimport"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "tools"
+command = "open-settings"
+
+[[contributes.customEditors]]
+id = "dependency-analyzer"
+title = "Dependency Analyzer"
+patterns = ["pom.xml"]
+priority = "default"
+layout = "tabs"
+web = "web/analyzer.html"
+
+[[contributes.dialogs]]
+id = "quick-run"
+title = "Run Maven Goal"
+web = "web/quick-run.html"
+width = 560
+height = 460
+popup = true
+
+[[contributes.dialogs]]
+id = "quick-run-root"
+title = "Run Maven Goal on Root Module"
+web = "web/quick-run.html"
+width = 560
+height = 460
+popup = true
+
+[[contributes.runAnything]]
+prefix = "mh"
+title = "Maven Helper"
+
+[contributes.settings]
+title = "Maven Helper"
+schema = "settings.schema.json"

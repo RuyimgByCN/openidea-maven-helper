@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dependency Analyzer</title>
+    <link rel="stylesheet" href="./analyzer.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="toolbar">
+        <div class="toolbar-row">
+          <div class="radio-group" role="radiogroup" aria-label="View mode">
+            <label class="radio-opt" id="lbl-mode-conflicts">
+              <input type="radio" name="viewMode" value="conflicts" checked />
+              <span id="txt-mode-conflicts">Conflicts</span>
+              <span id="badge-conflict-count" class="count-pill hidden">0</span>
+            </label>
+            <label class="radio-opt" id="lbl-mode-list">
+              <input type="radio" name="viewMode" value="list" />
+              <span id="txt-mode-list">All Dependencies as List</span>
+            </label>
+            <label class="radio-opt" id="lbl-mode-tree">
+              <input type="radio" name="viewMode" value="tree" />
+              <span id="txt-mode-tree">All Dependencies as Tree</span>
+            </label>
+          </div>
+
+          <div class="search-combo">
+            <input
+              id="search-input"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search groupId, artifactId, version..."
+            />
+            <button id="btn-clear-search" class="icon-btn hidden" type="button" title="Clear">×</button>
+            <button id="btn-history" class="icon-btn" type="button" title="Search History">▾</button>
+            <div id="search-history" class="history-menu hidden"></div>
+          </div>
+
+          <label class="check-opt" id="wrap-filter">
+            <input id="chk-filter" type="checkbox" />
+            <span id="txt-filter">Filter</span>
+          </label>
+          <label class="check-opt">
+            <input id="chk-group-id" type="checkbox" />
+            <span id="txt-group-id">Show GroupId</span>
+          </label>
+          <label class="check-opt">
+            <input id="chk-size" type="checkbox" />
+            <span id="txt-size">Show Size</span>
+          </label>
+          <label class="check-opt">
+            <input id="chk-hide-tests" type="checkbox" />
+            <span id="txt-hide-tests">Hide Test Scope</span>
+          </label>
+
+          <div class="toolbar-actions">
+            <button id="btn-expand-all" class="btn" type="button">Expand All</button>
+            <button id="btn-collapse-all" class="btn" type="button">Collapse All</button>
+            <button id="btn-refresh" class="btn" type="button">Refresh UI</button>
+            <button id="btn-reimport" class="btn" type="button">Reimport</button>
+            <button id="btn-settings" class="btn btn-subtle" type="button" title="Settings">⚙</button>
+          </div>
+
+          <div id="status-pill" class="status-pill ok">
+            <span id="txt-status">No Conflicts</span>
+          </div>
+        </div>
+      </header>
+
+      <div id="banner-stale" class="banner warn hidden">
+        <span id="txt-stale-banner">pom.xml has changed. Click Refresh UI or Reimport.</span>
+        <div class="banner-acts">
+          <button id="btn-banner-refresh" class="btn btn-sm" type="button">Refresh UI</button>
+          <button id="btn-banner-reimport" class="btn btn-sm" type="button">Reimport</button>
+        </div>
+      </div>
+
+      <div id="banner-unsynced" class="banner info hidden">
+        <span id="txt-unsynced-banner">Maven model is not synced yet.</span>
+        <div class="banner-acts">
+          <button id="btn-unsynced-reimport" class="btn btn-sm" type="button">Reimport</button>
+        </div>
+      </div>
+
+      <main id="split-container" class="split">
+        <section id="pane-left" class="pane pane-left">
+          <div id="left-tree" class="tree-scroll" tabindex="0"></div>
+        </section>
+        <div id="splitter" class="splitter" role="separator" aria-orientation="vertical"></div>
+        <section id="pane-right" class="pane pane-right">
+          <div class="pane-header">
+            <span id="txt-usage-title" class="pane-title">Usages / Dependency Path</span>
+            <span id="usage-target" class="pane-subtitle"></span>
+          </div>
+          <div id="right-tree" class="tree-scroll" tabindex="0"></div>
+        </section>
+      </main>
+    </div>
+
+    <div id="context-menu" class="context-menu hidden" role="menu"></div>
+    <script type="module" src="./analyzer.mjs"></script>
+  </body>
+</html>

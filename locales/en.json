@@ -1,0 +1,14 @@
+{
+  "Maven Helper": "Maven Helper",
+  "Dependency Analyzer": "Dependency Analyzer",
+  "Run Maven Goal": "Run Maven Goal",
+  "Run Maven Goal on Root Module": "Run Maven Goal on Root Module",
+  "Run Maven Goal...": "Run Maven Goal...",
+  "Run Maven Goal on Root Module...": "Run Maven Goal on Root Module...",
+  "Maven Helper: Open Dependency Analyzer": "Maven Helper: Open Dependency Analyzer",
+  "Maven Helper: Run Test File": "Maven Helper: Run Test File",
+  "Maven Helper: Debug Test File": "Maven Helper: Debug Test File",
+  "Open Terminal at Current Maven Module Path": "Open Terminal at Current Maven Module Path",
+  "Maven Helper: Reimport Maven Projects": "Maven Helper: Reimport Maven Projects",
+  "Maven Helper: Open Settings": "Maven Helper: Open Settings"
+}

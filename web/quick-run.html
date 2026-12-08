@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Run Maven Goal</title>
+    <link rel="stylesheet" href="./quick-run.css" />
+  </head>
+  <body>
+    <div id="popup" class="popup">
+      <header class="hdr">
+        <div class="hdr-left">
+          <span id="txt-title" class="title">Run Maven Goal</span>
+          <span id="module-badge" class="badge"></span>
+          <span id="terminal-badge" class="badge badge-term hidden">Terminal</span>
+        </div>
+        <div class="hdr-acts">
+          <button id="btn-settings" class="icon-btn" type="button" title="Settings">⚙</button>
+          <button id="btn-close" class="icon-btn" type="button" title="Escape">✕</button>
+        </div>
+      </header>
+
+      <div id="list-view" class="list-view">
+        <div class="search-wrap">
+          <input
+            id="filter-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Type to filter goals, plugins, or actions..."
+          />
+        </div>
+        <div id="items-list" class="items-list" role="listbox"></div>
+        <footer class="ftr">
+          <span id="txt-shortcuts" class="hint">
+            Enter Run · Shift+Enter Debug · Ctrl/⌘+Enter Edit &amp; Run · Del Remove
+          </span>
+        </footer>
+      </div>
+
+      <div id="editor-view" class="editor-view hidden">
+        <div class="field">
+          <label id="lbl-goal-cmd" for="inp-cmd">Maven Command Line</label>
+          <input id="inp-cmd" type="text" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="field">
+          <label id="lbl-goal-name" for="inp-name">Display Name (optional)</label>
+          <input id="inp-name" type="text" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="macros-bar">
+          <span id="lbl-aliases" class="macros-title">Macros &amp; Aliases:</span>
+          <div id="macro-chips" class="chips"></div>
+        </div>
+        <div class="preview-box">
+          <span id="lbl-preview" class="preview-lbl">Expanded:</span>
+          <code id="preview-cmd" class="preview-code"></code>
+        </div>
+        <div class="editor-btns">
+          <button id="btn-ed-run" class="btn btn-primary" type="button">Run</button>
+          <button id="btn-ed-debug" class="btn" type="button">Debug</button>
+          <button id="btn-ed-config" class="btn" type="button">Create Run Configuration</button>
+          <button id="btn-ed-save" class="btn" type="button">Save Goal</button>
+          <button id="btn-ed-cancel" class="btn" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./quick-run.mjs"></script>
+  </body>
+</html>

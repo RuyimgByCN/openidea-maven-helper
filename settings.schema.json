@@ -1,0 +1,121 @@
+{
+  "properties": {
+    "language": {
+      "type": "string",
+      "title": "Display language",
+      "description": "UI language for Dependency Analyzer and Quick Run popups. Use auto to follow OpenIDEA's language.",
+      "enum": ["auto", "en", "zh-CN"],
+      "presentation": "segmented",
+      "enumOptions": [
+        { "value": "auto", "label": "Auto" },
+        { "value": "en", "label": "English" },
+        { "value": "zh-CN", "label": "简体中文" }
+      ],
+      "default": "auto"
+    },
+    "runInTerminal": {
+      "type": "boolean",
+      "title": "Run goals in integrated terminal",
+      "description": "Execute Maven goals inside the IDE terminal instead of OpenIDEA's built-in Maven runner (for example, to use mvnd).",
+      "default": false
+    },
+    "terminalCommand": {
+      "type": "string",
+      "title": "Terminal executable",
+      "description": "Executable or prefix used when executing Maven goals in the terminal (e.g. mvn, mvnd, ./mvnw).",
+      "default": "mvn",
+      "when": { "key": "runInTerminal", "equals": true }
+    },
+    "enableDeleteKey": {
+      "type": "boolean",
+      "title": "Enable Delete key in Quick Run popup",
+      "description": "Allow pressing Delete inside the Run Maven Goal popup to remove the selected custom goal.",
+      "default": true
+    },
+    "listSortMode": {
+      "type": "string",
+      "title": "Dependency list sort order",
+      "description": "Sort order used for the left pane in Conflicts and All Dependencies as List modes.",
+      "enum": ["artifactId", "groupId", "size"],
+      "presentation": "segmented",
+      "enumOptions": [
+        { "value": "artifactId", "label": "ArtifactId" },
+        { "value": "groupId", "label": "GroupId" },
+        { "value": "size", "label": "Size" }
+      ],
+      "default": "artifactId"
+    },
+    "conflictColor": {
+      "type": "string",
+      "title": "Conflict dependency text color",
+      "description": "Text color used to highlight conflicting and omitted dependency nodes in Dependency Analyzer.",
+      "presentation": "color",
+      "default": "#E5534B"
+    },
+    "searchBackgroundColor": {
+      "type": "string",
+      "title": "Search match highlight color",
+      "description": "Background highlight color used for dependency nodes matching the search query.",
+      "presentation": "color",
+      "default": "#3B5B2A"
+    },
+    "goals": {
+      "type": "array",
+      "title": "Quick Run Goals",
+      "description": "Ordered Maven goal presets displayed in the Quick Run popup.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "commandLine": { "type": "string", "title": "Command Line" },
+          "name": { "type": "string", "title": "Label" }
+        }
+      },
+      "default": [
+        { "commandLine": "clean install", "name": "clean install" },
+        { "commandLine": "clean install -Dmaven.test.skip=true", "name": "clean install (skip tests)" },
+        { "commandLine": "clean compile", "name": "clean compile" },
+        { "commandLine": "clean test", "name": "clean test" },
+        { "commandLine": "clean package", "name": "clean package" },
+        { "commandLine": "test-compile", "name": "test-compile" },
+        { "commandLine": "clean", "name": "clean" },
+        { "commandLine": "compile", "name": "compile" },
+        { "commandLine": "test", "name": "test" },
+        { "commandLine": "package", "name": "package" },
+        { "commandLine": "install", "name": "install" },
+        { "commandLine": "deploy", "name": "deploy" },
+        { "commandLine": "dependency:tree", "name": "dependency:tree" }
+      ]
+    },
+    "pluginAwareGoals": {
+      "type": "array",
+      "title": "Plugin-Aware Goals",
+      "description": "Goals shown automatically when the active Maven module declares a matching plugin prefix or artifact.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "commandLine": { "type": "string", "title": "Command Line" },
+          "name": { "type": "string", "title": "Label" }
+        }
+      },
+      "default": [
+        { "commandLine": "jetty:run", "name": "jetty:run" },
+        { "commandLine": "spring-boot:run", "name": "spring-boot:run" },
+        { "commandLine": "tomcat7:run", "name": "tomcat7:run" },
+        { "commandLine": "exec:java", "name": "exec:java" }
+      ]
+    },
+    "aliases": {
+      "type": "array",
+      "title": "Command Aliases",
+      "description": "Text substitutions expanded inside Maven goal command lines alongside built-in macros ($moduleName$, $class$, $classWithMethod$, $fullClass$, $fullClassWithMethod$, $modules$, $version$).",
+      "items": {
+        "type": "object",
+        "properties": {
+          "from": { "type": "string", "title": "Alias" },
+          "to": { "type": "string", "title": "Replacement" }
+        }
+      },
+      "default": []
+    }
+  }
+}
