@@ -106,7 +106,7 @@ dependencies = [
 [[package]]
 name = "openidea-plugin"
 version = "0.1.0"
-source = "git+https://github.com/RuyimgByCN/openidea?branch=feat%2Fplugin-maven-helper-apis#acf5fc8b58d4b1a52f35f023c1a64ac98c048f69"
+source = "git+https://github.com/RuyimgByCN/openidea?branch=feat%2Fplugin-maven-helper-apis#66b79140b07192f0d51ecf57fbb12bf025e2d200"
 dependencies = [
  "serde",
  "serde_json",

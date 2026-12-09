@@ -401,20 +401,26 @@ impl MavenHelperPlugin {
         };
         let expanded = expand_command_line(raw_cmd, &self.settings.aliases, &macro_ctx);
 
+        let goals = tokenize_args(&expanded);
+        if goals.is_empty() {
+            return Err(Error::Invalid("Maven goal command line is empty".into()));
+        }
+
         if self.settings.run_in_terminal && !debug && !save_config {
             let cwd = info
                 .module_dir
                 .clone()
                 .unwrap_or_else(|| parent_dir_rel_of(&pom));
             let title = format!("{} ({})", self.settings.terminal_command, info.module_title);
-            let cmd = format!("{} {}", self.settings.terminal_command, expanded);
-            return host::run_in_shell(&cwd, Some(&title), &cmd);
+            return run_maven_in_terminal(
+                "maven-helper:quick-run",
+                &title,
+                &self.settings.terminal_command,
+                &goals,
+                &cwd,
+            );
         }
 
-        let goals = tokenize_args(&expanded);
-        if goals.is_empty() {
-            return Err(Error::Invalid("Maven goal command line is empty".into()));
-        }
         host::run_maven(&MavenRunRequest {
             pom,
             goals,
@@ -450,9 +456,14 @@ impl MavenHelperPlugin {
         let goals = build_test_file_goals(&cfg, &target, target.method_name.is_some());
 
         if self.settings.run_in_terminal && !debug {
-            let joined = goals.join(" ");
-            let cmd = format!("{} {joined}", self.settings.terminal_command);
-            return host::run_in_shell(&dir_rel, Some(&format!("Test {}", target.class_name)), &cmd);
+            let title = format!("Test {}", target.class_name);
+            return run_maven_in_terminal(
+                "maven-helper:test",
+                &title,
+                &self.settings.terminal_command,
+                &goals,
+                &dir_rel,
+            );
         }
 
         let label = format!("Test {}", target.class_with_method());
@@ -673,11 +684,10 @@ impl Plugin for MavenHelperPlugin {
                 let projects = self.load_projects(&proj);
                 let selected = ctx.selected_paths();
                 let editor_path = ctx.editor().map(|e| e.path());
-                let (cwd, title) = match resolve_current_module(&projects, &selected, editor_path.as_deref(), root.as_deref()) {
-                    Some(m) => (to_project_rel(&m.dir, root.as_deref()), format!("Maven: {}", format_module_title(m))),
-                    None => (String::new(), "Maven Terminal".to_owned()),
-                };
-                host::open_shell_in(&cwd, Some(&title))?;
+                let cwd = resolve_current_module(&projects, &selected, editor_path.as_deref(), root.as_deref())
+                    .map(|m| to_project_rel(&m.dir, root.as_deref()))
+                    .unwrap_or_default();
+                open_module_terminal(root.as_deref(), &cwd)?;
                 Ok(None)
             }
             "reimport" => {
@@ -1016,8 +1026,9 @@ impl Views for MavenHelperPlugin {
                 }
                 "openTerminal" => {
                     let info = self.capture_quick_run_context(view, is_root, ctx);
+                    let root = ctx.project().and_then(|p| p.root().ok());
                     let cwd = info.module_dir.unwrap_or_default();
-                    host::open_shell_in(&cwd, Some(&format!("Maven: {}", info.module_title)))?;
+                    open_module_terminal(root.as_deref(), &cwd)?;
                 }
                 "reimport" => {
                     host::reload_maven()?;
@@ -1082,19 +1093,25 @@ impl RunAnything for MavenHelperPlugin {
 
         match rest {
             "reimport" => host::reload_maven().is_ok(),
-            "terminal" => host::open_shell_in(&dir, Some("Maven Terminal")).is_ok(),
+            "terminal" => open_module_terminal(Some(project), &dir).is_ok(),
             "analyzer" => {
                 let _ = host::open_location(&pom, 0, 0);
                 host::reveal_view(VIEW_ANALYZER).is_ok()
             }
             _ => {
-                if self.settings.run_in_terminal {
-                    let cmd = format!("{} {rest}", self.settings.terminal_command);
-                    return host::run_in_shell(&dir, Some("Maven Helper"), &cmd).is_ok();
-                }
                 let goals = tokenize_args(rest);
                 if goals.is_empty() {
                     return false;
+                }
+                if self.settings.run_in_terminal {
+                    return run_maven_in_terminal(
+                        "maven-helper:run-anything",
+                        "Maven Helper",
+                        &self.settings.terminal_command,
+                        &goals,
+                        &dir,
+                    )
+                    .is_ok();
                 }
                 host::run_maven(&MavenRunRequest {
                     pom,
@@ -1107,6 +1124,40 @@ impl RunAnything for MavenHelperPlugin {
             }
         }
     }
+}
+
+fn open_module_terminal(root: Option<&str>, dir_rel: &str) -> Result<(), Error> {
+    let target = if dir_rel.is_empty() {
+        root.map(str::to_owned)
+    } else if std::path::Path::new(dir_rel).is_absolute() {
+        Some(dir_rel.to_owned())
+    } else {
+        root.map(|r| {
+            let trimmed = r.trim_end_matches(['/', '\\']);
+            let rel = dir_rel.trim_start_matches(['/', '\\']);
+            if trimmed.is_empty() { rel.to_owned() } else { format!("{trimmed}/{rel}") }
+        })
+    };
+    host::execute_command("terminal.openAt", target.as_deref()).map(|_| ())
+}
+
+fn run_maven_in_terminal(
+    key: &str,
+    title: &str,
+    terminal_cmd: &str,
+    goals: &[String],
+    cwd_rel: &str,
+) -> Result<(), Error> {
+    let mut parts = tokenize_args(terminal_cmd);
+    if parts.is_empty() {
+        return Err(Error::Invalid("Maven terminal command is empty".into()));
+    }
+    let program = parts.remove(0);
+    let cmd = openidea_plugin::host::Command::new(&program)
+        .args(parts)
+        .args(goals);
+    let cwd = if std::path::Path::new(cwd_rel).is_absolute() { "" } else { cwd_rel };
+    host::open_terminal_session_in(key, title, &cmd, cwd).map(|_| ())
 }
 
 register_plugin!(MavenHelperPlugin, views, run_anything);
@@ -1403,10 +1454,15 @@ public class UserServiceTest {
         assert!(plugin.run("/proj", "mh", "mh reimport"));
         assert_eq!(host.maven_reloads(), 1);
 
-        // Open Terminal & Run Test File (relative dirs)
+        // Open Terminal & Run Test File
+        let opened_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let opened_dirs_ref = std::rc::Rc::clone(&opened_dirs);
+        host.on_command("terminal.openAt", move |arg| {
+            opened_dirs_ref.borrow_mut().push(arg.map(str::to_owned));
+            Ok(None)
+        });
         plugin.run_command("open-terminal", &inv, None).unwrap();
-        assert_eq!(host.shell_opens().len(), 1);
-        assert_eq!(host.shell_opens()[0].0, "");
+        assert_eq!(*opened_dirs.borrow(), vec![Some("/proj".to_owned())]);
 
         let test_src = "\
 package com.example;
@@ -1594,5 +1650,62 @@ class AppTest {
         plugin.refresh_settings();
         assert_eq!(plugin.settings.goals.len(), 1);
         assert_eq!(plugin.settings.goals[0].command_line, "verify");
+    }
+
+    #[test]
+    fn opens_terminal_via_command_and_runs_goals_via_terminal_session() {
+        let host = MockHost::install().with_capabilities(&[
+            "project.read",
+            "build.read",
+            "build.run",
+            "storage",
+            "events",
+            "ide.commands",
+            "process:mvnd",
+        ]);
+        host.set_project_root(Some("/repo"));
+        let opened_dirs: std::rc::Rc<std::cell::RefCell<Vec<Option<String>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let opened_dirs_ref = std::rc::Rc::clone(&opened_dirs);
+        host.on_command("terminal.openAt", move |arg| {
+            opened_dirs_ref.borrow_mut().push(arg.map(str::to_owned));
+            Ok(None)
+        });
+        host.set_maven_projects(vec![MavenProjectInfo {
+            pom: "service-b/pom.xml".into(),
+            dir: "service-b".into(),
+            group_id: "com.example".into(),
+            artifact_id: "service-b".into(),
+            version: "1.0".into(),
+            packaging: "jar".into(),
+            display_name: "service-b".into(),
+            parent: None,
+            modules: vec![],
+            aggregated: false,
+            plugins: vec![],
+            profiles: vec![],
+            synced: true,
+            stale: false,
+        }]);
+        host.select_paths(&["/repo/service-b/pom.xml"]);
+
+        let mut plugin = MavenHelperPlugin::default();
+        plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        let inv = host.invocation();
+
+        plugin.run_command("open-terminal", &inv, None).unwrap();
+        assert_eq!(*opened_dirs.borrow(), vec![Some("/repo/service-b".into())]);
+
+        host.set_setting("runInTerminal", "true");
+        host.set_setting("terminalCommand", "\"mvnd\"");
+        plugin.refresh_settings();
+        plugin
+            .handle(
+                VIEW_QUICK_RUN,
+                ViewEvent::Message(r#"{"op":"runGoal","commandLine":"package -DskipTests"}"#.into()),
+                &inv,
+            )
+            .unwrap();
+        assert_eq!(host.terminal_cwd("maven-helper:quick-run").as_deref(), Some("service-b"));
     }
 }

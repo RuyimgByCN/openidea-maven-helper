@@ -2,7 +2,7 @@
 
 A faithful port of [JetBrains Maven Helper](https://plugins.jetbrains.com/plugin/7179-mavenhelper) (`krasa/MavenHelper`) for OpenIDEA:
 
-- **Dependency Analyzer (`pom.xml` bottom tab)**:
+- **Dependency Analyzer (`pom.xml` custom editor)**:
   - **Conflicts** / **All Dependencies as List** / **All Dependencies as Tree** modes
   - Search with persistent history dropdown and **Filter** tree pruning
   - **Show GroupId**, **Show Size** (direct & deep transitive JAR sizes), **Hide Test Scope**

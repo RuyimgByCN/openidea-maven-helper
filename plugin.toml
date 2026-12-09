@@ -6,7 +6,7 @@ description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.0.0 — Initial release: faithful port of JetBrains Maven Helper (Dependency Analyzer pom.xml tab, Quick Run / Root Module popups with SpeedSearch & macro aliases, Test File Run/Debug with Surefire/Failsafe inspection, Open Terminal / mvnd execution, and `mh` Run Anything integration)."
+change-notes = "1.0.0 — Initial release: faithful port of JetBrains Maven Helper (Dependency Analyzer custom editor on pom.xml, Quick Run / Root Module popups with SpeedSearch & macro aliases, Test File Run/Debug with Surefire/Failsafe inspection, Open Terminal / mvnd execution, and `mh` Run Anything integration)."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
 engines.openidea = "^1.22"
@@ -37,13 +37,22 @@ required = [
   "clipboard",
 ]
 
+optional = [
+  "ide.commands",
+  "process:mvn",
+  "process:mvnd",
+]
+
 [capabilities.reasons]
 "project.read" = "Read pom.xml files, module directories, and Java/Kotlin source files for dependency analysis and goal macro expansion."
 "project.write" = "Insert <exclusions> or remove <dependency> elements in non-open pom.xml files from Dependency Analyzer."
 "editor.read" = "Inspect active Java/Kotlin/pom.xml documents, caret position (for test methods), and selection context."
 "editor.write" = "Apply shared-undo edits when excluding or removing dependencies in an open pom.xml editor."
 "build.read" = "Inspect synced Maven modules, dependency trees, omitted conflict nodes, artifact sizes, and declared plugins."
-"build.run" = "Execute Maven goals, Debug builds, Run Test File, Reload Maven Projects, and Open Terminal commands."
+"build.run" = "Execute Maven goals, Debug builds, Run Test File, and Reload Maven Projects through the IDE's Maven runner."
+"ide.commands" = "Optional: open the IDE terminal at the current Maven module directory via terminal.openAt."
+"process:mvn" = "Optional: run Maven goals in an interactive terminal session when 'Run in Terminal' mode is enabled."
+"process:mvnd" = "Optional: run Maven Daemon (mvnd) goals in an interactive terminal session when 'Run in Terminal' mode is enabled."
 "storage" = "Persist Analyzer toggles, search history, custom goals, plugin-aware goals, and aliases."
 "events" = "Track pom.xml saves, Maven build sync completions, settings updates, and editor opens."
 "clipboard" = "Copy dependency coordinates (<groupId>:<artifactId>:<version>) from Dependency Analyzer."
@@ -208,7 +217,8 @@ id = "dependency-analyzer"
 title = "Dependency Analyzer"
 patterns = ["pom.xml"]
 priority = "default"
-layout = "tabs"
+# Uses "split" until OpenIDEA lands bottom custom-editor tab strips (`layout = "tabs"`).
+layout = "split"
 web = "web/analyzer.html"
 
 [[contributes.dialogs]]
