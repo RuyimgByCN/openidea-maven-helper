@@ -6,7 +6,7 @@ description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.0.1 — Added pom-*.xml custom POM support: Dependency Analyzer opens on pom-*.xml with dynamic file badges and save-stale tracking, Quick Run / Test File / Run Anything automatically pass -f <pom-file> (compatible with OpenIDEA's built-in runner and terminal mode), and relative parent POM resolution handles custom *.xml filenames."
+change-notes = "1.0.1 — Added pom-*.xml custom POM support (built-in runner strictly gated on linked Maven models with integrated terminal guidance for unlinked alternate POMs), Dependency Analyzer WebTab (`Open in Tab`), custom editor toolbar quick actions, and optional Ask Agent conflict resolution helper."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
 engines.openidea = "^1.23"
@@ -15,6 +15,7 @@ icon = "icons/maven_helper.svg"
 icon-dark = "icons/maven_helper_dark.svg"
 activation = [
   "on-view:dependency-analyzer",
+  "on-view:dependency-analyzer-tab",
   "on-view:quick-run",
   "on-view:quick-run-root",
   "on-command:*",
@@ -39,6 +40,7 @@ required = [
 
 optional = [
   "ide.commands",
+  "agents",
   "process:mvn",
   "process:mvnd",
 ]
@@ -51,6 +53,7 @@ optional = [
 "build.read" = "Inspect synced Maven modules, dependency trees, omitted conflict nodes, artifact sizes, and declared plugins."
 "build.run" = "Execute Maven goals, Debug builds, Run Test File, and Reload Maven Projects through the IDE's Maven runner."
 "ide.commands" = "Optional: open the IDE terminal at the current Maven module directory via terminal.openAt."
+"agents" = "Optional: start an OpenIDEA agent task prefilled with Maven dependency conflict details when you click Ask Agent."
 "process:mvn" = "Optional: run Maven goals in an interactive terminal session when 'Run in Terminal' mode is enabled."
 "process:mvnd" = "Optional: run Maven Daemon (mvnd) goals in an interactive terminal session when 'Run in Terminal' mode is enabled."
 "storage" = "Persist Analyzer toggles, search history, custom goals, plugin-aware goals, and aliases."
@@ -60,6 +63,7 @@ optional = [
 [[contributes.commands]]
 id = "quick-run"
 title = "Run Maven Goal..."
+icon = "icons/maven_helper.svg"
 
 [[contributes.commands]]
 id = "quick-run-root"
@@ -68,6 +72,10 @@ title = "Run Maven Goal on Root Module..."
 [[contributes.commands]]
 id = "open-dependency-analyzer"
 title = "Maven Helper: Open Dependency Analyzer"
+
+[[contributes.commands]]
+id = "open-dependency-analyzer-tab"
+title = "Maven Helper: Open Dependency Analyzer in Tab"
 
 [[contributes.commands]]
 id = "run-test-file"
@@ -80,10 +88,12 @@ title = "Maven Helper: Debug Test File"
 [[contributes.commands]]
 id = "open-terminal"
 title = "Open Terminal at Current Maven Module Path"
+icon = "icons/maven_helper.svg"
 
 [[contributes.commands]]
 id = "reimport"
 title = "Maven Helper: Reimport Maven Projects"
+icon = "icons/maven_helper.svg"
 
 [[contributes.commands]]
 id = "open-settings"
@@ -200,6 +210,11 @@ when = "projectOpen && build.maven"
 
 [[contributes.menus]]
 menu = "tools"
+command = "open-dependency-analyzer-tab"
+when = "projectOpen && build.maven"
+
+[[contributes.menus]]
+menu = "tools"
 command = "open-terminal"
 when = "projectOpen && build.maven"
 
@@ -212,6 +227,21 @@ when = "projectOpen && build.maven"
 menu = "tools"
 command = "open-settings"
 
+[[contributes.menus]]
+menu = "customEditor.toolbar"
+view = "dependency-analyzer"
+command = "quick-run"
+
+[[contributes.menus]]
+menu = "customEditor.toolbar"
+view = "dependency-analyzer"
+command = "reimport"
+
+[[contributes.menus]]
+menu = "customEditor.toolbar"
+view = "dependency-analyzer"
+command = "open-terminal"
+
 [[contributes.customEditors]]
 id = "dependency-analyzer"
 title = "Dependency Analyzer"
@@ -219,6 +249,12 @@ patterns = ["pom.xml", "pom-*.xml"]
 priority = "default"
 # Uses "split" until OpenIDEA lands bottom custom-editor tab strips (`layout = "tabs"`).
 layout = "split"
+web = "web/analyzer.html"
+
+[[contributes.webTabs]]
+id = "dependency-analyzer-tab"
+title = "Maven Dependency Analyzer"
+icon = "icons/maven_helper.svg"
 web = "web/analyzer.html"
 
 [[contributes.dialogs]]

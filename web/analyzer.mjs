@@ -23,6 +23,8 @@ const els = {
   btnCollapseAll: document.getElementById("btn-collapse-all"),
   btnRefresh: document.getElementById("btn-refresh"),
   btnReimport: document.getElementById("btn-reimport"),
+  btnOpenTab: document.getElementById("btn-open-tab"),
+  btnAskAgent: document.getElementById("btn-ask-agent"),
   btnSettings: document.getElementById("btn-settings"),
   statusPill: document.getElementById("status-pill"),
   txtStatus: document.getElementById("txt-status"),
@@ -114,6 +116,8 @@ function updateLabels() {
   els.btnReimport.textContent = s.reimport;
   els.btnBannerReimport.textContent = s.reimport;
   els.btnUnsyncedReimport.textContent = s.reimport;
+  if (els.btnOpenTab) els.btnOpenTab.textContent = s.openInTab;
+  if (els.btnAskAgent) els.btnAskAgent.textContent = s.askAgent;
   els.btnSettings.title = s.openSettings;
   els.txtUsageTitle.textContent = s.usagePathsTitle;
   els.txtStaleBanner.textContent = s.staleHint;
@@ -636,6 +640,19 @@ for (const btn of [els.btnRefresh, els.btnBannerRefresh]) {
 for (const btn of [els.btnReimport, els.btnBannerReimport, els.btnUnsyncedReimport]) {
   btn.addEventListener("click", () => send({ op: "reimport" }));
 }
+els.btnOpenTab?.addEventListener("click", () => send({ op: "openInTab" }));
+els.btnAskAgent?.addEventListener("click", () => {
+  const row = flatLeftRows.find(
+    (r) => r.node.id === selectedLeftId || (!selectedLeftId && snapshot?.selectedKey === gaKey(r.node)),
+  );
+  const node = row?.node;
+  send({
+    op: "askAgentResolveConflict",
+    groupId: node?.groupId || "",
+    artifactId: node?.artifactId || "",
+    version: node?.version || "",
+  });
+});
 els.btnSettings.addEventListener("click", () => send({ op: "openSettings" }));
 
 // Split pane dragging
@@ -743,6 +760,21 @@ window.openidea?.onMessage?.(async (raw) => {
 });
 
 async function bootstrap() {
+  if (window.openidea?.tab) {
+    els.btnOpenTab?.classList.add("hidden");
+    try {
+      const tabInfo = typeof window.openidea.tab.get === "function" ? await window.openidea.tab.get() : null;
+      const rawParams = tabInfo?.params ?? window.openidea.tab.params;
+      const parsed = typeof rawParams === "string" && rawParams ? JSON.parse(rawParams) : null;
+      if (parsed?.pomPath) {
+        myPomPath = String(parsed.pomPath);
+      } else if (tabInfo?.key) {
+        myPomPath = String(tabInfo.key);
+      }
+    } catch {
+      // ignore invalid tab params
+    }
+  }
   let pomXmlText = "";
   try {
     const doc = await window.openidea?.document?.get?.();

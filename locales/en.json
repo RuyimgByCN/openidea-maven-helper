@@ -6,6 +6,8 @@
   "Run Maven Goal...": "Run Maven Goal...",
   "Run Maven Goal on Root Module...": "Run Maven Goal on Root Module...",
   "Maven Helper: Open Dependency Analyzer": "Maven Helper: Open Dependency Analyzer",
+  "Maven Helper: Open Dependency Analyzer in Tab": "Maven Helper: Open Dependency Analyzer in Tab",
+  "Maven Dependency Analyzer": "Maven Dependency Analyzer",
   "Maven Helper: Run Test File": "Maven Helper: Run Test File",
   "Maven Helper: Debug Test File": "Maven Helper: Debug Test File",
   "Open Terminal at Current Maven Module Path": "Open Terminal at Current Maven Module Path",

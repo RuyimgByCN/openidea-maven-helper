@@ -7,6 +7,8 @@
   "Run Maven Goal...": "运行 Maven 目标...",
   "Run Maven Goal on Root Module...": "在根模块运行 Maven 目标...",
   "Maven Helper: Open Dependency Analyzer": "Maven Helper：打开依赖分析器",
+  "Maven Helper: Open Dependency Analyzer in Tab": "Maven Helper：在标签页中打开依赖分析器",
+  "Maven Dependency Analyzer": "Maven 依赖分析器",
   "Maven Helper: Run Test File": "Maven Helper：运行当前测试文件",
   "Maven Helper: Debug Test File": "Maven Helper：调试当前测试文件",
   "Open Terminal at Current Maven Module Path": "在当前 Maven 模块路径打开终端",

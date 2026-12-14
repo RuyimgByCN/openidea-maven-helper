@@ -8,8 +8,8 @@ An independent Rust/WebAssembly port of [JetBrains Maven Helper](https://plugins
 
 ## Features
 
-- **Dependency Analyzer (`pom.xml` / `pom-*.xml` Custom Editor)**:
-  - **Conflicts** / **All Dependencies as List** / **All Dependencies as Tree** views
+- **Dependency Analyzer (`pom.xml` / `pom-*.xml` Custom Editor & WebTab)**:
+  - **Conflicts** / **All Dependencies as List** / **All Dependencies as Tree** views, plus **Open in Tab** (`webTabs`), **Ask Agent** (optional conflict resolution helper), and `pom.xml` editor toolbar quick actions (`customEditor.toolbar`)
   - Search with persistent history dropdown, **Filter** tree pruning, **Hide Test Scope**, **Show GroupId**, **Show Size**, **Expand All**, **Collapse All**, **Refresh UI**, and **Reimport**
   - Reverse dependency usage tree showing every parent chain that pulls in an artifact or causes a version conflict
   - Context actions: **Jump to Left Tree**, **Jump to Source** (`pom.xml` line/column), **Exclude** (adds `<exclusions>` directly in `pom.xml`), **Remove Dependency** (removes `<dependency>` from `pom.xml`), and **Copy Coordinates**
@@ -21,6 +21,7 @@ An independent Rust/WebAssembly port of [JetBrains Maven Helper](https://plugins
 - **Terminal Execution**:
   - **Open Terminal at Current Maven Module Path**
   - Optional integrated terminal mode (`runInTerminal = true`) supporting `mvn` or `mvnd`. Projects using Maven Wrapper (`./mvnw`) work out-of-the-box via OpenIDEA's built-in Maven runner (`runInTerminal = false`).
+  - Unlinked standalone `pom-*.xml` files (with no linked `pom.xml` in the same directory) require **Run goals in integrated terminal** (`runInTerminal = true`) on OpenIDEA `v0.1.60`, since OpenIDEA's built-in Maven runner requires a linked Maven module in the project model.
 
 ## Capabilities & Permissions
 
@@ -32,6 +33,7 @@ Review these permissions before installing. OpenIDEA enforces each capability at
 | `editor.write` | Required | Applies shared-undo edits when excluding or removing dependencies in an open `pom.xml` editor. |
 | `build.run` | Required | Runs Maven goals, Debug builds, **Run/Debug Test File**, and **Reimport** through OpenIDEA's built-in Maven runner (including `./mvnw` projects). |
 | `ide.commands` | Optional | Invokes `terminal.openAt` only when you trigger **Open Terminal at Current Maven Module Path**. |
+| `agents` | Optional | Starts an OpenIDEA agent task prefilled with Maven dependency conflict details only when you click **Ask Agent** in Dependency Analyzer (falls back to copying the prompt to the clipboard if unavailable). |
 | `process:mvn` | Optional | Spawns `mvn` in an interactive terminal session only when `runInTerminal = true` and **Terminal executable** is set to `mvn`. |
 | `process:mvnd` | Optional | Spawns `mvnd` in an interactive terminal session only when `runInTerminal = true` and **Terminal executable** is set to `mvnd`. |
 | `project.read` | Required | Reads `pom.xml` files, module directories, and Java/Kotlin source files for dependency analysis and macro expansion. |

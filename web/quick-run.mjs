@@ -5,6 +5,9 @@ const els = {
   btnSettings: document.getElementById("btn-settings"),
   btnClose: document.getElementById("btn-close"),
   listView: document.getElementById("list-view"),
+  unlinkedBanner: document.getElementById("unlinked-banner"),
+  txtUnlinkedBanner: document.getElementById("txt-unlinked-banner"),
+  btnUnlinkedSettings: document.getElementById("btn-unlinked-settings"),
   filterInput: document.getElementById("filter-input"),
   itemsList: document.getElementById("items-list"),
   txtShortcuts: document.getElementById("txt-shortcuts"),
@@ -212,8 +215,10 @@ function renderList() {
       dbgBtn.type = "button";
       dbgBtn.className = "mini-btn";
       dbgBtn.textContent = state.strings.debugAction;
+      dbgBtn.disabled = state.hasLinkedModel === false;
       dbgBtn.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (dbgBtn.disabled) return;
         executeEntry(entry, { debug: true });
       });
       acts.appendChild(dbgBtn);
@@ -366,6 +371,20 @@ function applyState(payload) {
   els.btnEdConfig.textContent = s.createRunConfig;
   els.btnEdSave.textContent = s.saveGoal;
   els.btnEdCancel.textContent = s.cancel;
+
+  const unlinked = payload.hasLinkedModel === false;
+  if (els.unlinkedBanner) {
+    els.unlinkedBanner.classList.toggle("hidden", !unlinked);
+    if (unlinked) {
+      els.txtUnlinkedBanner.textContent = payload.runInTerminal ? s.unlinkedTerminalHint : s.unlinkedBuiltinHint;
+      els.btnUnlinkedSettings.textContent = s.openSettings;
+      els.btnUnlinkedSettings.classList.toggle("hidden", Boolean(payload.runInTerminal));
+    }
+  }
+  els.btnEdRun.disabled = unlinked && !payload.runInTerminal;
+  els.btnEdDebug.disabled = unlinked;
+  els.btnEdConfig.disabled = unlinked;
+
   renderList();
   if (els.editorView.classList.contains("hidden")) {
     els.filterInput.focus();
@@ -381,6 +400,10 @@ els.inpCmd.addEventListener("input", updatePreview);
 
 els.btnClose.addEventListener("click", closePopup);
 els.btnSettings.addEventListener("click", () => {
+  send({ op: "openSettings" });
+  closePopup();
+});
+els.btnUnlinkedSettings?.addEventListener("click", () => {
   send({ op: "openSettings" });
   closePopup();
 });

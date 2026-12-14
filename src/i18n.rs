@@ -35,6 +35,8 @@ pub struct UiStrings {
     pub left_empty_conflicts: &'static str,
     pub left_empty_deps: &'static str,
     pub open_settings: &'static str,
+    pub open_in_tab: &'static str,
+    pub ask_agent: &'static str,
     // Quick Run strings
     pub quick_run_title: &'static str,
     pub quick_run_root_title: &'static str,
@@ -65,6 +67,8 @@ pub struct UiStrings {
     pub move_down: &'static str,
     pub shortcuts_hint: &'static str,
     pub no_matching_goals: &'static str,
+    pub unlinked_builtin_hint: &'static str,
+    pub unlinked_terminal_hint: &'static str,
 }
 
 pub fn is_zh(lang_setting: &str, host_locale: &str) -> bool {
@@ -110,6 +114,8 @@ pub fn strings(zh: bool) -> UiStrings {
             left_empty_conflicts: "太棒了，当前模块没有检测到版本冲突。",
             left_empty_deps: "没有匹配的依赖项。",
             open_settings: "Maven Helper 设置",
+            open_in_tab: "在标签页打开",
+            ask_agent: "询问 Agent",
             quick_run_title: "运行 Maven 目标",
             quick_run_root_title: "在根模块运行 Maven 目标",
             filter_goals_placeholder: "输入过滤目标、插件或操作...",
@@ -139,6 +145,8 @@ pub fn strings(zh: bool) -> UiStrings {
             move_down: "下移目标 (Alt+↓)",
             shortcuts_hint: "Enter 运行 · Shift+Enter 调试 · Ctrl/⌘+Enter 编辑 · Alt+↑/↓ 排序 · Del 删除",
             no_matching_goals: "没有匹配的目标或插件。",
+            unlinked_builtin_hint: "当前 POM 尚未在 Maven 项目中关联，内置运行器不可用。请在设置中开启「在集成终端中运行目标」，或在 Maven 项目中关联该 POM。",
+            unlinked_terminal_hint: "当前为未关联 POM，将通过终端模式运行（调试与创建运行配置需要先关联 Maven 模型）。",
         }
     } else {
         UiStrings {
@@ -174,6 +182,8 @@ pub fn strings(zh: bool) -> UiStrings {
             left_empty_conflicts: "No conflicting dependencies found in this module.",
             left_empty_deps: "No matching dependencies.",
             open_settings: "Settings...",
+            open_in_tab: "Open in Tab",
+            ask_agent: "Ask Agent",
             quick_run_title: "Run Maven Goal",
             quick_run_root_title: "Run Maven Goal on Root Module",
             filter_goals_placeholder: "Type to filter goals, plugins, or actions...",
@@ -203,6 +213,8 @@ pub fn strings(zh: bool) -> UiStrings {
             move_down: "Move Down (Alt+Down)",
             shortcuts_hint: "Enter Run · Shift+Enter Debug · Ctrl/⌘+Enter Edit · Alt+↑/↓ Reorder · Del Remove",
             no_matching_goals: "No matching goals or plugins.",
+            unlinked_builtin_hint: "This POM is not linked in Maven Projects, so the built-in runner is unavailable. Enable 'Run goals in integrated terminal' in Settings, or link the POM.",
+            unlinked_terminal_hint: "Unlinked POM: running via terminal mode (Debug and Create Run Configuration require a linked Maven model).",
         }
     }
 }

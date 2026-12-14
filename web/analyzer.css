@@ -83,10 +83,10 @@ body {
   min-width: 210px;
   max-width: 300px;
   flex: 1 1 220px;
-  height: 25px;
+  height: var(--openidea-h-field, 25px);
   border: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.35));
-  border-radius: 4px;
-  background: var(--openidea-input-bg, var(--openidea-bg, transparent));
+  border-radius: var(--openidea-radius-control, 4px);
+  background: var(--openidea-bg-field, var(--openidea-input-bg, var(--openidea-bg, transparent)));
 }
 
 .search-combo:focus-within {
@@ -153,11 +153,11 @@ body {
 }
 
 .btn {
-  height: 25px;
+  height: var(--openidea-h-control, 25px);
   padding: 0 9px;
-  border: 1px solid var(--openidea-border, rgba(128, 128, 128, 0.35));
-  border-radius: 4px;
-  background: transparent;
+  border: 1px solid var(--openidea-border-button, var(--openidea-border, rgba(128, 128, 128, 0.35)));
+  border-radius: var(--openidea-radius-control, 4px);
+  background: var(--openidea-bg-button, transparent);
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -165,7 +165,7 @@ body {
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--openidea-hover-bg, rgba(128, 128, 128, 0.15));
+  background: var(--openidea-bg-toolbar-hover, var(--openidea-hover-bg, rgba(128, 128, 128, 0.15)));
 }
 
 .btn:disabled {
