@@ -22,7 +22,13 @@
     "terminalCommand": {
       "type": "string",
       "title": "Terminal executable",
-      "description": "Executable or prefix used when executing Maven goals in the terminal (e.g. mvn, mvnd, ./mvnw).",
+      "description": "Executable used when executing Maven goals in the terminal (mvn or mvnd). Keep 'Run goals in integrated terminal' disabled to use OpenIDEA's built-in runner for ./mvnw wrapper projects.",
+      "enum": ["mvn", "mvnd"],
+      "presentation": "segmented",
+      "enumOptions": [
+        { "value": "mvn", "label": "mvn" },
+        { "value": "mvnd", "label": "mvnd" }
+      ],
       "default": "mvn",
       "when": { "key": "runInTerminal", "equals": true }
     },

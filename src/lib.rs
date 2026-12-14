@@ -1153,6 +1153,11 @@ fn run_maven_in_terminal(
         return Err(Error::Invalid("Maven terminal command is empty".into()));
     }
     let program = parts.remove(0);
+    if !matches!(program.as_str(), "mvn" | "mvnd") {
+        return Err(Error::Invalid(format!(
+            "Unsupported terminal executable `{program}`: only `mvn` and `mvnd` are permitted (disable 'Run goals in integrated terminal' to use ./mvnw via the built-in runner)"
+        )));
+    }
     let cmd = openidea_plugin::host::Command::new(&program)
         .args(parts)
         .args(goals);
@@ -1707,5 +1712,50 @@ class AppTest {
             )
             .unwrap();
         assert_eq!(host.terminal_cwd("maven-helper:quick-run").as_deref(), Some("service-b"));
+    }
+
+    #[test]
+    fn normalizes_terminal_command_to_permitted_executables() {
+        assert_eq!(settings::normalize_terminal_command("mvn"), "mvn");
+        assert_eq!(settings::normalize_terminal_command("mvnd"), "mvnd");
+        assert_eq!(settings::normalize_terminal_command("  MVND "), "mvnd");
+        assert_eq!(settings::normalize_terminal_command("./mvnw"), "mvn");
+        assert_eq!(settings::normalize_terminal_command(""), "mvn");
+
+        let host = MockHost::install();
+        host.set_setting("terminalCommand", "\"./mvnw\"");
+        assert_eq!(Settings::load().terminal_command, "mvn");
+    }
+
+    #[test]
+    fn run_maven_in_terminal_rejects_mvnw_and_accepts_mvn_mvnd() {
+        let _host = MockHost::install().with_capabilities(&["process:mvn", "process:mvnd"]);
+
+        let err = run_maven_in_terminal(
+            "maven-helper:quick-run",
+            "Maven: test",
+            "./mvnw",
+            &["test".into()],
+            "",
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Invalid(msg) if msg.contains("mvn") && msg.contains("mvnd")));
+
+        run_maven_in_terminal(
+            "maven-helper:quick-run",
+            "Maven: test",
+            "mvn",
+            &["test".into()],
+            "",
+        )
+        .unwrap();
+        run_maven_in_terminal(
+            "maven-helper:quick-run",
+            "Maven: test",
+            "mvnd",
+            &["test".into()],
+            "",
+        )
+        .unwrap();
     }
 }

@@ -20,7 +20,7 @@
   "Run goals in integrated terminal": "在集成终端中运行目标",
   "Execute Maven goals inside the IDE terminal instead of OpenIDEA's built-in Maven runner (for example, to use mvnd).": "在集成终端而非内置 Maven 运行器中执行目标（例如使用 mvnd）。",
   "Terminal executable": "终端执行命令",
-  "Executable or prefix used when executing Maven goals in the terminal (e.g. mvn, mvnd, ./mvnw).": "在终端执行 Maven 目标时使用的命令前缀（如 mvn、mvnd、./mvnw）。",
+  "Executable used when executing Maven goals in the terminal (mvn or mvnd). Keep 'Run goals in integrated terminal' disabled to use OpenIDEA's built-in runner for ./mvnw wrapper projects.": "在终端执行 Maven 目标时使用的命令（仅支持 mvn 或 mvnd）。如需使用 ./mvnw 包装脚本，请关闭“在集成终端中运行目标”以使用 OpenIDEA 内置运行器。",
   "Enable Delete key in Quick Run popup": "启用快速运行弹窗 Delete 删除快捷键",
   "Allow pressing Delete inside the Run Maven Goal popup to remove the selected custom goal.": "允许在运行 Maven 目标弹窗中按 Delete 键删除自定义目标。",
   "Dependency list sort order": "依赖列表排序方式",

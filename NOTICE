@@ -1,0 +1,19 @@
+openidea-maven-helper
+Copyright 2026 RuyimgByCN
+
+This product includes software compiled against and linked with the OpenIDEA
+Plugin SDK (`openidea-plugin`, https://github.com/l0ng-ai/openidea), licensed
+under the Apache License 2.0.
+Copyright 2026 OpenIDEA contributors
+
+This product compiles in the Rust crates `serde` and `serde_json`
+(https://github.com/serde-rs/serde, https://github.com/serde-rs/json),
+dual-licensed under the Apache License 2.0 and MIT License.
+
+The feature set, UI workflow, and default goal presets are inspired by
+JetBrains Maven Helper (`krasa/MavenHelper`, https://github.com/krasa/MavenHelper),
+licensed under the Apache License 2.0. This plugin is an independent clean-room
+Rust/WebAssembly implementation for OpenIDEA and is not affiliated with,
+endorsed by, or sponsored by JetBrains s.r.o. or the `krasa/MavenHelper` authors.
+
+JetBrains and IntelliJ IDEA are trademarks of JetBrains s.r.o.

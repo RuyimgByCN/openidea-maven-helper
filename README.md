@@ -1,17 +1,65 @@
-# openidea-maven-helper
+# Maven Helper for OpenIDEA
 
-JetBrains **Maven Helper** (`7179-mavenhelper` / `krasa/MavenHelper`) ported to OpenIDEA (Plugin API `^1.22`).
+An independent Rust/WebAssembly port of [JetBrains Maven Helper](https://plugins.jetbrains.com/plugin/7179-mavenhelper) (`krasa/MavenHelper`) for OpenIDEA.
 
-## Build & Test
+- **Minimum OpenIDEA version**: `v0.1.60` (Plugin API `^1.23`)
+- **Publisher ID**: `ruyimg.maven-helper`
+- **License**: Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE))
+
+## Features
+
+- **Dependency Analyzer (`pom.xml` Custom Editor)**:
+  - **Conflicts** / **All Dependencies as List** / **All Dependencies as Tree** views
+  - Search with persistent history dropdown, **Filter** tree pruning, **Hide Test Scope**, **Show GroupId**, **Show Size**, **Expand All**, **Collapse All**, **Refresh UI**, and **Reimport**
+  - Reverse dependency usage tree showing every parent chain that pulls in an artifact or causes a version conflict
+  - Context actions: **Jump to Left Tree**, **Jump to Source** (`pom.xml` line/column), **Exclude** (adds `<exclusions>` directly in `pom.xml`), **Remove Dependency** (removes `<dependency>` from `pom.xml`), and **Copy Coordinates**
+- **Quick Run Maven Goal (`Ctrl+Alt+R` / `Cmd+Alt+R`) & Root Module (`Ctrl+Shift+Alt+R` / `Cmd+Shift+Alt+R`)**:
+  - Instant SpeedSearch popup with **Run Test File** / **Debug Test File** (inspects Surefire/Failsafe skip & excludes), customizable **Goals**, **Plugin-Aware Goals**, module **Plugins & Mojos**, **Edit and Run**, **Create Run Configuration**, **New Goal**, and `Delete` shortcut
+  - **Run Anything**: `mh <goal>`
+- **Macros & Command Aliases**:
+  - Built-in macros: `$moduleName$`, `$class$`, `$classWithMethod$`, `$fullClass$`, `$fullClassWithMethod$`, `$modules$`, `$version$`, plus user-defined aliases
+- **Terminal Execution**:
+  - **Open Terminal at Current Maven Module Path**
+  - Optional integrated terminal mode (`runInTerminal = true`) supporting `mvn` or `mvnd`. Projects using Maven Wrapper (`./mvnw`) work out-of-the-box via OpenIDEA's built-in Maven runner (`runInTerminal = false`).
+
+## Capabilities & Permissions
+
+Review these permissions before installing. OpenIDEA enforces each capability at the host boundary:
+
+| Capability | Requirement | Purpose |
+| :--- | :--- | :--- |
+| `project.write` | Required | Modifies non-open `pom.xml` files when you click **Exclude** or **Remove Dependency** in Dependency Analyzer. |
+| `editor.write` | Required | Applies shared-undo edits when excluding or removing dependencies in an open `pom.xml` editor. |
+| `build.run` | Required | Runs Maven goals, Debug builds, **Run/Debug Test File**, and **Reimport** through OpenIDEA's built-in Maven runner (including `./mvnw` projects). |
+| `ide.commands` | Optional | Invokes `terminal.openAt` only when you trigger **Open Terminal at Current Maven Module Path**. |
+| `process:mvn` | Optional | Spawns `mvn` in an interactive terminal session only when `runInTerminal = true` and **Terminal executable** is set to `mvn`. |
+| `process:mvnd` | Optional | Spawns `mvnd` in an interactive terminal session only when `runInTerminal = true` and **Terminal executable** is set to `mvnd`. |
+| `project.read` | Required | Reads `pom.xml` files, module directories, and Java/Kotlin source files for dependency analysis and macro expansion. |
+| `editor.read` | Required | Reads active Java/Kotlin/`pom.xml` editor content and caret position (for method-level test macros). |
+| `build.read` | Required | Reads synced Maven modules, dependency trees, conflict nodes, artifact sizes, and declared plugins. |
+| `storage` | Required | Persists Analyzer UI toggles, search history, custom goals, plugin-aware goals, and aliases. |
+| `events` | Required | Tracks `pom.xml` saves, Maven build sync completions, settings changes, and editor opens. |
+| `clipboard` | Required | Copies dependency coordinates (`<groupId>:<artifactId>:<version>`) from Dependency Analyzer. |
+
+> [!NOTE]
+> Dependency Analyzer only writes to `pom.xml` when you explicitly choose **Exclude** or **Remove Dependency**. Integrated terminal process grants (`process:mvn`, `process:mvnd`) are optional and remain unused unless **Run goals in integrated terminal** is enabled in settings.
+
+## Build, Test, Validate & Package
+
+Requires Rust nightly with the `wasm32-wasip2` target (`rustup target add wasm32-wasip2 --toolchain nightly`) and the `openidea-plugin` CLI from OpenIDEA `v0.1.60`+:
 
 ```bash
-cargo +nightly test
+cargo +nightly test --lib
 cargo +nightly build --release --target wasm32-wasip2
 cp target/wasm32-wasip2/release/openidea_maven_helper.wasm dist/plugin.wasm
+openidea-plugin check .
 ```
 
-## Validate
+To create a signed `.oiplugin` archive:
 
 ```bash
-cargo +nightly run --manifest-path ../.worktrees/feat-plugin-maven-helper-apis/Cargo.toml -p ide-host --bin openidea-plugin -- check .
+openidea-plugin pack . \
+  --key /path/to/publisher.key \
+  --publisher ruyimg \
+  --out ruyimg.maven-helper-1.0.0.oiplugin
 ```

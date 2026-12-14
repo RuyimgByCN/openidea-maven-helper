@@ -14,5 +14,5 @@ A faithful port of [JetBrains Maven Helper](https://plugins.jetbrains.com/plugin
 - **Built-in Macros & Custom Aliases**:
   - `$moduleName$`, `$class$`, `$classWithMethod$`, `$fullClass$`, `$fullClassWithMethod$`, `$modules$`, `$version$`, plus user-defined aliases
 - **Terminal Integration & Run Anything**:
-  - **Open Terminal at Current Maven Module Path** & optional integrated terminal execution (`mvn`, `mvnd`, `./mvnw`)
+  - **Open Terminal at Current Maven Module Path** & optional integrated terminal execution (`mvn`, `mvnd`; use the built-in runner for `./mvnw`)
   - Run Anything `mh <goal>` support

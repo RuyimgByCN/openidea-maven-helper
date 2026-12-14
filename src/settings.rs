@@ -202,6 +202,10 @@ struct StoredGoals {
     goals: Vec<GoalEntry>,
 }
 
+pub fn normalize_terminal_command(raw: &str) -> &'static str {
+    if raw.trim().eq_ignore_ascii_case("mvnd") { "mvnd" } else { "mvn" }
+}
+
 impl Settings {
     pub fn load() -> Self {
         let mut s = Self::default();
@@ -212,10 +216,7 @@ impl Settings {
             s.run_in_terminal = v;
         }
         if let Some(v) = host::setting_string("terminalCommand") {
-            let trimmed = v.trim();
-            if !trimmed.is_empty() {
-                s.terminal_command = trimmed.to_owned();
-            }
+            s.terminal_command = normalize_terminal_command(&v).to_owned();
         }
         if let Some(v) = host::setting_bool("enableDeleteKey") {
             s.enable_delete_key = v;
