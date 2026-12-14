@@ -43,6 +43,7 @@ struct TabContext {
 struct PendingQuickRun {
     is_root: bool,
     module_pom: Option<String>,
+    runner_pom: Option<String>,
     module_dir: Option<String>,
     module_title: String,
     module_version: String,
@@ -173,7 +174,17 @@ impl MavenHelperPlugin {
         let synced_flag = module.map(|m| m.synced).unwrap_or(false);
         let project_name = module
             .map(format_module_title)
-            .unwrap_or_else(|| pom_rel.rsplit('/').nth(1).unwrap_or("pom.xml").to_owned());
+            .unwrap_or_else(|| {
+                let file = pom_file_name(&pom_rel);
+                let dir = parent_dir_rel_of(&pom_rel);
+                if file.is_empty() || file == "pom.xml" {
+                    if dir.is_empty() { "pom.xml".to_owned() } else { dir }
+                } else if dir.is_empty() {
+                    file.to_owned()
+                } else {
+                    format!("{dir}/{file}")
+                }
+            });
 
         let synced_deps: Vec<MavenDependencyNode> = proj
             .as_ref()
@@ -221,14 +232,14 @@ impl MavenHelperPlugin {
         let root = proj.as_ref().and_then(|p| p.root().ok());
         if let Some(editor) = ctx.editor() {
             let rel = to_project_rel(&editor.path(), root.as_deref());
-            if rel == "pom.xml" || rel.ends_with("/pom.xml") {
+            if is_pom_file_path(&rel) {
                 return Some(rel);
             }
         }
         let selected = ctx.selected_paths();
         for sp in &selected {
             let rel = to_project_rel(sp, root.as_deref());
-            if rel == "pom.xml" || rel.ends_with("/pom.xml") {
+            if is_pom_file_path(&rel) {
                 return Some(rel);
             }
         }
@@ -251,6 +262,14 @@ impl MavenHelperPlugin {
         }
         let proj = ctx.project()?;
         let root_path = proj.root().ok();
+        if let Some(editor) = ctx.editor() {
+            let rel = to_project_rel(&editor.path(), root_path.as_deref());
+            if is_pom_file_path(&rel)
+                && editor.document().ok().is_some_and(|d| d.text.trim() == trimmed)
+            {
+                return Some(rel);
+            }
+        }
         let projects = self.load_projects(&proj);
         // 1. Exact file content match
         for m in &projects {
@@ -302,33 +321,88 @@ impl MavenHelperPlugin {
             extract_test_target(&path, &doc.text, caret_line)
         });
 
-        let (module_pom, module_dir, module_title, module_version, plugins) = match target_module {
-            Some(m) => (
-                Some(to_project_rel(&m.pom, root.as_deref())),
-                Some(to_project_rel(&m.dir, root.as_deref())),
-                format_module_title(m),
-                m.version.clone(),
-                m.plugins.clone(),
-            ),
-            None => {
-                let pom = proj.as_ref().filter(|p| p.exists("pom.xml").unwrap_or(false)).map(|_| "pom.xml".to_owned());
-                let title = root
-                    .as_deref()
-                    .and_then(|r| r.trim_end_matches('/').rsplit('/').next())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("Maven Project")
-                    .to_owned();
-                (pom, Some(String::new()), title, String::new(), Vec::new())
-            }
+        let explicit_pom = if !is_root {
+            editor_path
+                .as_deref()
+                .map(|p| to_project_rel(p, root.as_deref()))
+                .filter(|rel| is_pom_file_path(rel))
+                .or_else(|| {
+                    selected
+                        .iter()
+                        .map(|sp| to_project_rel(sp, root.as_deref()))
+                        .find(|rel| is_pom_file_path(rel))
+                })
+        } else {
+            None
         };
 
-        let all_module_names = target_module
+        let (module_pom, runner_pom, module_dir, module_title, module_version, plugins, macro_module) =
+            if let Some(ep) = explicit_pom {
+                if let Some(m) = projects.iter().find(|m| to_project_rel(&m.pom, root.as_deref()) == ep) {
+                    (
+                        Some(ep.clone()),
+                        Some(ep),
+                        Some(to_project_rel(&m.dir, root.as_deref())),
+                        format_module_title(m),
+                        m.version.clone(),
+                        m.plugins.clone(),
+                        Some(m),
+                    )
+                } else {
+                    let ep_dir = parent_dir_rel_of(&ep);
+                    let same_dir_mod = projects
+                        .iter()
+                        .find(|m| to_project_rel(&m.dir, root.as_deref()) == ep_dir);
+                    let title = if let Some(m) = same_dir_mod {
+                        format!("{} ({})", format_module_title(m), pom_file_name(&ep))
+                    } else {
+                        pom_file_name(&ep).to_owned()
+                    };
+                    (
+                        Some(ep.clone()),
+                        Some(
+                            same_dir_mod
+                                .map(|m| to_project_rel(&m.pom, root.as_deref()))
+                                .unwrap_or(ep),
+                        ),
+                        Some(ep_dir),
+                        title,
+                        same_dir_mod.map(|m| m.version.clone()).unwrap_or_default(),
+                        same_dir_mod.map(|m| m.plugins.clone()).unwrap_or_default(),
+                        same_dir_mod,
+                    )
+                }
+            } else {
+                let (pom, dir, title, version, plugins) = match target_module {
+                    Some(m) => (
+                        Some(to_project_rel(&m.pom, root.as_deref())),
+                        Some(to_project_rel(&m.dir, root.as_deref())),
+                        format_module_title(m),
+                        m.version.clone(),
+                        m.plugins.clone(),
+                    ),
+                    None => {
+                        let pom = proj.as_ref().filter(|p| p.exists("pom.xml").unwrap_or(false)).map(|_| "pom.xml".to_owned());
+                        let title = root
+                            .as_deref()
+                            .and_then(|r| r.trim_end_matches('/').rsplit('/').next())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Maven Project")
+                            .to_owned();
+                        (pom, Some(String::new()), title, String::new(), Vec::new())
+                    }
+                };
+                (pom.clone(), pom, dir, title, version, plugins, target_module)
+            };
+
+        let all_module_names = macro_module
             .map(|m| build_macro_context(m, &projects, test_target.as_ref()).1)
             .unwrap_or_else(|| module_title.clone());
 
         let info = PendingQuickRun {
             is_root,
             module_pom,
+            runner_pom,
             module_dir,
             module_title,
             module_version,
@@ -405,6 +479,7 @@ impl MavenHelperPlugin {
         if goals.is_empty() {
             return Err(Error::Invalid("Maven goal command line is empty".into()));
         }
+        let goals_with_pom = with_pom_file_arg(&pom, &goals);
 
         if self.settings.run_in_terminal && !debug && !save_config {
             let cwd = info
@@ -416,14 +491,14 @@ impl MavenHelperPlugin {
                 "maven-helper:quick-run",
                 &title,
                 &self.settings.terminal_command,
-                &goals,
+                &goals_with_pom,
                 &cwd,
             );
         }
 
         host::run_maven(&MavenRunRequest {
-            pom,
-            goals,
+            pom: info.runner_pom.clone().unwrap_or(pom),
+            goals: goals_with_pom,
             debug,
             name: config_name.or_else(|| Some(format!("{} [{}]", info.module_title, expanded))),
             save_configuration: save_config,
@@ -453,7 +528,7 @@ impl MavenHelperPlugin {
         let pom_rel = to_project_rel(&module.pom, root.as_deref());
         let dir_rel = to_project_rel(&module.dir, root.as_deref());
         let cfg = self.inspect_test_config_chain(&pom_rel, ctx);
-        let goals = build_test_file_goals(&cfg, &target, target.method_name.is_some());
+        let goals = with_pom_file_arg(&pom_rel, &build_test_file_goals(&cfg, &target, target.method_name.is_some()));
 
         if self.settings.run_in_terminal && !debug {
             let title = format!("Test {}", target.class_name);
@@ -504,6 +579,34 @@ impl MavenHelperPlugin {
     }
 }
 
+fn pom_file_name(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed)
+}
+
+pub fn is_pom_file_path(path: &str) -> bool {
+    let name = pom_file_name(path);
+    name == "pom.xml" || (name.starts_with("pom-") && name.ends_with(".xml"))
+}
+
+fn goals_have_pom_flag(goals: &[String]) -> bool {
+    goals
+        .iter()
+        .any(|g| g == "-f" || g == "--file" || g.starts_with("--file=") || g.starts_with("-f="))
+}
+
+fn with_pom_file_arg(pom_rel: &str, goals: &[String]) -> Vec<String> {
+    let file_name = pom_file_name(pom_rel);
+    if file_name.is_empty() || file_name == "pom.xml" || goals_have_pom_flag(goals) {
+        return goals.to_vec();
+    }
+    let mut out = Vec::with_capacity(goals.len() + 2);
+    out.push("-f".to_owned());
+    out.push(file_name.to_owned());
+    out.extend(goals.iter().cloned());
+    out
+}
+
 fn parent_dir_rel_of(rel: &str) -> String {
     let norm = norm_path(rel);
     norm.rsplit_once('/').map(|(dir, _)| dir.to_owned()).unwrap_or_default()
@@ -527,7 +630,7 @@ fn resolve_relative_pom(cur_pom_rel: &str, rel_path: &str) -> String {
         }
     }
     let joined = parts.join("/");
-    if joined == "pom.xml" || joined.ends_with("/pom.xml") {
+    if joined.ends_with(".xml") {
         joined
     } else if joined.is_empty() {
         "pom.xml".to_owned()
@@ -641,7 +744,7 @@ impl Plugin for MavenHelperPlugin {
         let _ = host::subscribe(EventKind::FileSaved);
         let _ = host::subscribe(EventKind::BuildSynced);
         let _ = host::subscribe(EventKind::SettingsChanged);
-        let _ = host::subscribe_paths("file-saved", &["pom.xml", "**/pom.xml"]);
+        let _ = host::subscribe_paths("file-saved", &["pom.xml", "**/pom.xml", "pom-*.xml", "**/pom-*.xml"]);
         Ok(())
     }
 
@@ -706,7 +809,7 @@ impl Plugin for MavenHelperPlugin {
         let mut refresh_analyzers = false;
         for ev in events {
             match ev {
-                Event::FileSaved(path) if norm_path(path).ends_with("/pom.xml") || norm_path(path) == "pom.xml" => {
+                Event::FileSaved(path) if is_pom_file_path(path) => {
                     let root = ctx.project().and_then(|p| p.root().ok());
                     let rel = to_project_rel(path, root.as_deref());
                     self.stale_poms.insert(rel.clone());
@@ -1099,10 +1202,11 @@ impl RunAnything for MavenHelperPlugin {
                 host::reveal_view(VIEW_ANALYZER).is_ok()
             }
             _ => {
-                let goals = tokenize_args(rest);
-                if goals.is_empty() {
+                let raw_goals = tokenize_args(rest);
+                if raw_goals.is_empty() {
                     return false;
                 }
+                let goals = with_pom_file_arg(&pom, &raw_goals);
                 if self.settings.run_in_terminal {
                     return run_maven_in_terminal(
                         "maven-helper:run-anything",
@@ -1757,5 +1861,189 @@ class AppTest {
             "",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn supports_custom_pom_dash_xml_files() {
+        assert!(is_pom_file_path("pom.xml"));
+        assert!(is_pom_file_path("sub/pom.xml"));
+        assert!(is_pom_file_path("pom-dev.xml"));
+        assert!(is_pom_file_path("sub/pom-prod.xml"));
+        assert!(!is_pom_file_path("my-pom.xml"));
+        assert!(!is_pom_file_path("pom.xml.bak"));
+        assert!(!is_pom_file_path("settings.xml"));
+        assert!(!is_pom_file_path("pom-dev.txt"));
+
+        assert_eq!(resolve_relative_pom("service/pom-dev.xml", "../pom-parent.xml"), "pom-parent.xml");
+
+        assert_eq!(
+            with_pom_file_arg("pom.xml", &["clean".into(), "package".into()]),
+            vec!["clean", "package"]
+        );
+        assert_eq!(
+            with_pom_file_arg("sub/pom-dev.xml", &["clean".into(), "package".into()]),
+            vec!["-f", "pom-dev.xml", "clean", "package"]
+        );
+        assert_eq!(
+            with_pom_file_arg("sub/pom-dev.xml", &["-f".into(), "pom-other.xml".into(), "test".into()]),
+            vec!["-f", "pom-other.xml", "test"]
+        );
+        assert_eq!(
+            with_pom_file_arg("sub/pom-dev.xml", &["--file=pom-other.xml".into(), "test".into()]),
+            vec!["--file=pom-other.xml", "test"]
+        );
+        assert_eq!(
+            with_pom_file_arg("sub/pom-dev.xml", &["-f=pom-other.xml".into(), "test".into()]),
+            vec!["-f=pom-other.xml", "test"]
+        );
+        assert_eq!(
+            with_pom_file_arg("sub/pom-dev.xml", &["-fae".into(), "test".into()]),
+            vec!["-f", "pom-dev.xml", "-fae", "test"]
+        );
+
+        let host = MockHost::install().with_capabilities(&[
+            "project.read",
+            "project.write",
+            "editor.read",
+            "editor.write",
+            "build.read",
+            "build.run",
+            "storage",
+            "events",
+            "process:mvn",
+        ]);
+        host.set_project_root(Some("/repo"));
+
+        let base_pom = "\
+<project>
+  <groupId>com.example</groupId>
+  <artifactId>app</artifactId>
+  <version>1.0.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-lang3</artifactId>
+      <version>3.14.0</version>
+    </dependency>
+  </dependencies>
+</project>
+";
+        let dev_pom = "\
+<project>
+  <groupId>com.example</groupId>
+  <artifactId>app</artifactId>
+  <version>1.0.0</version>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-lang3</artifactId>
+      <version>3.14.0</version>
+    </dependency>
+  </dependencies>
+</project>
+";
+        host.add_file("/repo/pom.xml", base_pom);
+        host.add_file("/repo/pom-dev.xml", dev_pom);
+        host.set_maven_projects(vec![MavenProjectInfo {
+            pom: "pom.xml".into(),
+            dir: String::new(),
+            group_id: "com.example".into(),
+            artifact_id: "app".into(),
+            version: "1.0.0".into(),
+            packaging: "jar".into(),
+            display_name: "app".into(),
+            parent: None,
+            modules: vec![],
+            aggregated: true,
+            plugins: vec![],
+            profiles: vec![],
+            synced: true,
+            stale: false,
+        }]);
+        host.set_maven_dependencies(
+            "pom.xml",
+            vec![
+                dep("com.example", "app", "1.0.0", "", None),
+                dep("org.apache.commons", "commons-lang3", "3.14.0", "compile", Some(0)),
+            ],
+        );
+
+        let mut plugin = MavenHelperPlugin::default();
+        plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        host.open_editor("/repo/pom-dev.xml", "xml", dev_pom, &[(0, 0, 0, 0)]);
+        let inv = host.invocation();
+
+        // open-dependency-analyzer opens pom-dev.xml
+        plugin.run_command("open-dependency-analyzer", &inv, None).unwrap();
+        assert_eq!(host.opened_locations().last().unwrap().0, "pom-dev.xml");
+
+        // ready with pomXmlText resolves to pom-dev.xml (not pom.xml) & shows static direct dependencies
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(serde_json::json!({"op":"ready","tabId":"tab-dev","pomXmlText":dev_pom}).to_string()),
+                &inv,
+            )
+            .unwrap();
+        assert_eq!(plugin.tabs.get("tab-dev").map(|t| t.pom_path.as_str()), Some("pom-dev.xml"));
+        plugin.ui_state.view_mode = AnalyzerViewMode::List;
+        let snap = plugin.build_analyzer_snapshot("tab-dev", "pom-dev.xml", &inv);
+        assert_eq!(snap.pom_path, "pom-dev.xml");
+        assert!(!snap.synced);
+        assert_eq!(snap.counts.list_count, 1);
+        assert!(
+            snap.items
+                .iter()
+                .any(|n| n.group_id == "org.apache.commons" && n.artifact_id == "commons-lang3")
+        );
+
+        // FileSaved for pom-dev.xml marks it stale
+        plugin.handle_events(&[Event::FileSaved("/repo/pom-dev.xml".into())], &inv);
+        assert!(plugin.stale_poms.contains("pom-dev.xml"));
+
+        // Quick Run (runInTerminal = false) sends MavenRunRequest using synced pom "pom.xml" + ["-f", "pom-dev.xml", "clean", "package"]
+        plugin
+            .handle(
+                VIEW_QUICK_RUN,
+                ViewEvent::Message(r#"{"op":"runGoal","commandLine":"clean package"}"#.into()),
+                &inv,
+            )
+            .unwrap();
+        let req = host.maven_runs().pop().unwrap();
+        assert_eq!(req.pom, "pom.xml");
+        assert_eq!(req.goals, vec!["-f", "pom-dev.xml", "clean", "package"]);
+
+        // Quick Run (runInTerminal = true) opens terminal with mvn -f pom-dev.xml clean package
+        host.set_setting("runInTerminal", "true");
+        host.set_setting("terminalCommand", "\"mvn\"");
+        plugin.refresh_settings();
+        plugin
+            .handle(
+                VIEW_QUICK_RUN,
+                ViewEvent::Message(r#"{"op":"runGoal","commandLine":"clean package"}"#.into()),
+                &inv,
+            )
+            .unwrap();
+        assert_eq!(host.terminal_cwd("maven-helper:quick-run").as_deref(), Some(""));
+
+        // removeDependency edits pom-dev.xml without touching pom.xml
+        host.select_paths(&["/repo/pom-dev.xml"]);
+        let inv_no_ed = {
+            host.open_editor("/repo/Other.java", "java", "class Other {}", &[(0, 0, 0, 0)]);
+            host.invocation()
+        };
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(
+                    r#"{"op":"removeDependency","tabId":"tab-dev","pomPath":"pom-dev.xml","groupId":"org.apache.commons","artifactId":"commons-lang3"}"#.into(),
+                ),
+                &inv_no_ed,
+            )
+            .unwrap();
+        let updated_dev = inv_no_ed.project().unwrap().read_file("/repo/pom-dev.xml").unwrap();
+        let untouched_base = inv_no_ed.project().unwrap().read_file("/repo/pom.xml").unwrap();
+        assert!(!updated_dev.contains("commons-lang3"));
+        assert!(untouched_base.contains("commons-lang3"));
     }
 }

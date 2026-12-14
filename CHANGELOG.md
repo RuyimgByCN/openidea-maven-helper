@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+- Added `pom-*.xml` custom POM file support:
+  - **Dependency Analyzer** opens on both `pom.xml` and `pom-*.xml`, displays dynamic direct-dependency file badges, tracks `file-saved` stale status for `pom-*.xml`, and resolves relative parent POM `<relativePath>` entries ending in `.xml`.
+  - **Quick Run**, **Test File**, and **Run Anything** (`mh`) automatically pass `-f <pom-file>` for `pom-*.xml` targets (avoiding duplicates when `-f`, `-f=`, `--file`, or `--file=` is already specified) and work with both integrated terminal execution and OpenIDEA's built-in Maven runner.
+
 ## 1.0.0
 - Ported JetBrains Maven Helper (`krasa/MavenHelper`) UI and workflow to OpenIDEA Plugin API `^1.23`:
   - `pom.xml` **Dependency Analyzer** custom editor (`layout = "split"` alongside `pom.xml`) with Conflicts, List, Tree, reverse usage path tree, search history, Filter, Show GroupId, Show Size, Hide Test Scope, Jump to Source, Exclude, Remove Dependency, Copy Coordinates, and customizable conflict/search colors.

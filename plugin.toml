@@ -1,12 +1,12 @@
 id = "ruyimg.maven-helper"
 name = "Maven Helper"
-version = "1.0.0"
+version = "1.0.1"
 description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
 description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.0.0 — Initial release: faithful port of JetBrains Maven Helper (Dependency Analyzer custom editor on pom.xml, Quick Run / Root Module popups with SpeedSearch & macro aliases, Test File Run/Debug with Surefire/Failsafe inspection, Open Terminal / mvnd execution, and `mh` Run Anything integration)."
+change-notes = "1.0.1 — Added pom-*.xml custom POM support: Dependency Analyzer opens on pom-*.xml with dynamic file badges and save-stale tracking, Quick Run / Test File / Run Anything automatically pass -f <pom-file> (compatible with OpenIDEA's built-in runner and terminal mode), and relative parent POM resolution handles custom *.xml filenames."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
 engines.openidea = "^1.23"
@@ -215,7 +215,7 @@ command = "open-settings"
 [[contributes.customEditors]]
 id = "dependency-analyzer"
 title = "Dependency Analyzer"
-patterns = ["pom.xml"]
+patterns = ["pom.xml", "pom-*.xml"]
 priority = "default"
 # Uses "split" until OpenIDEA lands bottom custom-editor tab strips (`layout = "tabs"`).
 layout = "split"

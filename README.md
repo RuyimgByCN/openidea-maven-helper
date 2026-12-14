@@ -8,7 +8,7 @@ An independent Rust/WebAssembly port of [JetBrains Maven Helper](https://plugins
 
 ## Features
 
-- **Dependency Analyzer (`pom.xml` Custom Editor)**:
+- **Dependency Analyzer (`pom.xml` / `pom-*.xml` Custom Editor)**:
   - **Conflicts** / **All Dependencies as List** / **All Dependencies as Tree** views
   - Search with persistent history dropdown, **Filter** tree pruning, **Hide Test Scope**, **Show GroupId**, **Show Size**, **Expand All**, **Collapse All**, **Refresh UI**, and **Reimport**
   - Reverse dependency usage tree showing every parent chain that pulls in an artifact or causes a version conflict
@@ -61,5 +61,5 @@ To create a signed `.oiplugin` archive:
 openidea-plugin pack . \
   --key /path/to/publisher.key \
   --publisher ruyimg \
-  --out ruyimg.maven-helper-1.0.0.oiplugin
+  --out ruyimg.maven-helper-1.0.1.oiplugin
 ```

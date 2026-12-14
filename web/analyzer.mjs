@@ -408,7 +408,7 @@ function renderRightTree() {
       if (node.isDirectDependency) {
         const badge = document.createElement("span");
         badge.className = "badge direct";
-        badge.textContent = "pom.xml";
+        badge.textContent = (snapshot.pomPath || "pom.xml").split("/").pop() || "pom.xml";
         row.appendChild(badge);
       }
 
