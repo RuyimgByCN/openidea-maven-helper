@@ -1,12 +1,12 @@
 id = "ruyimg.maven-helper"
 name = "Maven Helper"
-version = "1.1.4"
+version = "1.1.5"
 description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
 description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.1.4 — Fixed multi-POM workspace sync resolution (trying full project-rooted POM paths alongside relative paths), pushed immediate refreshed snapshots after Reimport, disambiguated multi-tab pom-*.xml paths via document filename, and clarified unsynced vs unlinked POM banner guidance."
+change-notes = "1.1.5 — Fixed Ask Agent always falling back to clipboard due to an empty provider ID: added an 'Ask Agent provider' setting (defaulting to 'claude' with fallback to codex/gemini/opencode), automatically opens Maven Helper's Permissions dialog if 'agents' is not granted yet, and surfaces the exact error detail on other failures."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
 engines.openidea = "^1.24"

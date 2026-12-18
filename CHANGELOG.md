@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.5
+- Fixed **Ask Agent** always falling back to clipboard (*"Agent capability unavailable"*): OpenIDEA rejects `provider = ""` as `unknown agent`. Added an **Ask Agent provider** setting (`agentProvider`, defaulting to `claude` with fallback across `codex`, `gemini`, `opencode`).
+- Improved permission handling when the optional `agents` capability has not been granted yet: copies the prompt to the clipboard, shows a localized instruction, and opens the plugin Permissions dialog via `host::open_permissions()`.
+- Surfaced actual error details if starting an agent task fails for any other reason.
+
 ## 1.1.4
 - Fixed Dependency Analyzer showing stale *"Maven model is not synced yet"* across multi-POM / multi-root workspaces by resolving `maven_dependencies` with full project-rooted POM paths (`pom_abs`) before falling back to relative paths and matching synced modules by coordinates when needed.
 - Pushed refreshed snapshots to all open analyzer tabs immediately after **Reimport** completes, with `host::projects()` fallback when invoked from background events.

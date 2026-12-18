@@ -671,18 +671,61 @@ impl MavenHelperPlugin {
                     "Help resolve Maven dependency conflict for `{target}` in `{pom_path}` (conflict count: {}). Recommend safe `<dependencyManagement>` pins or `<exclusions>` without breaking transitive binary compatibility.",
                     snap.counts.conflict_count
                 );
-                let task = NewTask {
-                    provider: String::new(),
-                    prompt: prompt.clone(),
-                    fork: None,
-                };
-                if host::start_agent_task(&task).is_err() {
+                let mut candidates: Vec<&str> = Vec::new();
+                let configured = self.settings.agent_provider.trim();
+                if !configured.is_empty() {
+                    candidates.push(configured);
+                }
+                for fallback in ["claude", "codex", "gemini", "opencode"] {
+                    if !candidates.contains(&fallback) {
+                        candidates.push(fallback);
+                    }
+                }
+                let zh = self.is_zh();
+                let mut started = false;
+                let mut denied = false;
+                let mut last_err: Option<String> = None;
+                for candidate in candidates {
+                    let task = NewTask {
+                        provider: candidate.to_owned(),
+                        prompt: prompt.clone(),
+                        fork: None,
+                    };
+                    match host::start_agent_task(&task) {
+                        Ok(_) => {
+                            started = true;
+                            break;
+                        }
+                        Err(Error::Denied(_)) => {
+                            denied = true;
+                            let _ = host::copy_to_clipboard(&prompt);
+                            let body = if zh {
+                                "请先在插件权限中启用「agents」权限以直接拉起 Agent（已将提示词复制到剪贴板）。"
+                            } else {
+                                "Enable the optional 'agents' permission for Maven Helper to start an Agent task directly (prompt copied to clipboard)."
+                            };
+                            host::notify(NotificationLevel::Warning, "Maven Helper", body);
+                            let _ = host::open_permissions();
+                            break;
+                        }
+                        Err(Error::Invalid(reason)) => {
+                            last_err = Some(reason);
+                        }
+                        Err(other) => {
+                            last_err = Some(format!("{other:?}"));
+                            break;
+                        }
+                    }
+                }
+                if !started && !denied {
                     let _ = host::copy_to_clipboard(&prompt);
-                    host::notify(
-                        NotificationLevel::Info,
-                        "Maven Helper",
-                        "Agent capability unavailable; copied conflict resolution prompt to clipboard.",
-                    );
+                    let detail = last_err.unwrap_or_else(|| "unavailable".to_owned());
+                    let body = if zh {
+                        format!("未能启动 Agent（{detail}），已将冲突解决提示词复制到剪贴板。")
+                    } else {
+                        format!("Could not start Agent ({detail}); copied conflict resolution prompt to clipboard.")
+                    };
+                    host::notify(NotificationLevel::Warning, "Maven Helper", &body);
                 }
             }
             "openSettings" => {
@@ -3090,6 +3133,52 @@ class AppTest {
             after_msgs[before..]
                 .iter()
                 .any(|(v, m)| v == VIEW_ANALYZER && m.contains("\"op\":\"snapshot\"") && m.contains("\"tabId\":\"t-b\"") && m.contains("\"synced\":true"))
+        );
+    }
+
+    #[test]
+    fn ask_agent_uses_configured_or_default_provider_and_handles_denied() {
+        let pom_xml = "<project><groupId>com.acme</groupId><artifactId>demo</artifactId><version>1.0.0</version></project>";
+        let msg = r#"{"op":"askAgentResolveConflict","tabId":"t1","pomPath":"pom.xml","groupId":"com.google.guava","artifactId":"guava","version":"31.1-jre"}"#;
+
+        // 1. With `agents` granted, default uses "claude", and `agentProvider` setting overrides it.
+        let host = MockHost::install().with_capabilities(&["project.read", "build.read", "clipboard", "agents"]);
+        host.set_project_root(Some("/repo"));
+        host.add_file("/repo/pom.xml", pom_xml);
+        let inv = host.invocation();
+        let mut plugin = MavenHelperPlugin::default();
+
+        plugin
+            .handle(VIEW_ANALYZER, ViewEvent::Message(msg.into()), &inv)
+            .unwrap();
+        let tasks = host.agent_tasks();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].provider, "claude");
+        assert!(tasks[0].prompt.contains("com.google.guava:guava:31.1-jre"));
+
+        host.set_setting("agentProvider", "\"codex\"");
+        plugin
+            .handle(VIEW_ANALYZER, ViewEvent::Message(msg.into()), &inv)
+            .unwrap();
+        let tasks = host.agent_tasks();
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[1].provider, "codex");
+
+        // 2. Without `agents` capability, does not create a task and falls back to clipboard cleanly.
+        let host_denied = MockHost::install().with_capabilities(&["project.read", "build.read", "clipboard"]);
+        host_denied.set_project_root(Some("/repo"));
+        host_denied.add_file("/repo/pom.xml", pom_xml);
+        let inv_denied = host_denied.invocation();
+        let mut plugin_denied = MavenHelperPlugin::default();
+        plugin_denied
+            .handle(VIEW_ANALYZER, ViewEvent::Message(msg.into()), &inv_denied)
+            .unwrap();
+        assert!(host_denied.agent_tasks().is_empty());
+        assert!(
+            host_denied
+                .clipboard()
+                .as_deref()
+                .is_some_and(|c| c.contains("com.google.guava:guava:31.1-jre"))
         );
     }
 }

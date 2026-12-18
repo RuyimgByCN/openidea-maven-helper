@@ -134,6 +134,7 @@ pub struct Settings {
     pub terminal_command: String,
     pub enable_delete_key: bool,
     pub list_sort_mode: ListSortMode,
+    pub agent_provider: String,
     pub conflict_color: String,
     pub search_background_color: String,
     pub goals: Vec<GoalEntry>,
@@ -149,6 +150,7 @@ impl Default for Settings {
             terminal_command: "mvn".into(),
             enable_delete_key: true,
             list_sort_mode: ListSortMode::ArtifactId,
+            agent_provider: "claude".into(),
             conflict_color: "#E5534B".into(),
             search_background_color: "#3B5B2A".into(),
             goals: default_goals(),
@@ -223,6 +225,12 @@ impl Settings {
         }
         if let Some(v) = host::setting_string("listSortMode") {
             s.list_sort_mode = ListSortMode::parse(&v);
+        }
+        if let Some(v) = host::setting_string("agentProvider") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                s.agent_provider = trimmed.to_owned();
+            }
         }
         if let Some(v) = host::setting_string("conflictColor") {
             if v.starts_with('#') && v.len() == 7 {
