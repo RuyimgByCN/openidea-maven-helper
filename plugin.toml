@@ -1,12 +1,12 @@
 id = "ruyimg.maven-helper"
 name = "Maven Helper"
-version = "1.1.0"
+version = "1.1.1"
 description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
 description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.1.0 — Switched pom.xml / pom-*.xml Dependency Analyzer custom editor to IntelliJ IDEA-style bottom Text | Dependency Analyzer tabs (layout = \"tabs\") and updated minimum OpenIDEA Plugin API to ^1.24 (v0.1.61)."
+change-notes = "1.1.1 — OpenIDEA v0.1.61 (API 1.24): shows dependency conflict count pill badges on the Dependency Analyzer WebTab, restores transient tree selection/expansion state across view moves, and syncs restored WebTabs automatically."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
 engines.openidea = "^1.24"

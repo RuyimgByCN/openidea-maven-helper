@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1
+- Show live dependency conflict count pill badges (`TabBadge::Danger`, clamped cleanly to `99+`) on `dependency-analyzer-tab` WebTabs.
+- Preserve transient Dependency Analyzer tree selection (`selectedLeftId`, `selectedRightId`, `selectedKey`) and expansion state across view moves (Detach / Re-dock), pre-populating `selectedKey` before initial snapshot push and cleaning up on `ProjectClosed`.
+- Automatically register and sync restored `dependency-analyzer-tab` WebTabs on `ready` and `tab_visibility`.
+
 ## 1.1.0
 - Switched `pom.xml` and `pom-*.xml` **Dependency Analyzer** custom editor from side-by-side split (`layout = "split"`) to IntelliJ IDEA-style bottom tabs (`layout = "tabs"`), opening on the default **Text** editor tab with a bottom **Text** | **Dependency Analyzer** tab strip.
 - Updated `openidea-plugin` SDK dependency and `engines.openidea` minimum requirement to `^1.24` (OpenIDEA `v0.1.61`).
