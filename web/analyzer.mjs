@@ -178,6 +178,18 @@ function renderToolbar() {
   els.btnRefresh.classList.toggle("stale-dot", !!snapshot.stale);
   els.bannerStale.classList.toggle("hidden", !snapshot.stale);
   els.bannerUnsynced.classList.toggle("hidden", !!snapshot.synced);
+  if (!snapshot.synced) {
+    if (snapshot.unsyncedReason === "unlinkedAlternatePom") {
+      els.txtUnsyncedBanner.textContent = s.unlinkedAlternatePomBanner;
+      els.btnUnsyncedReimport.classList.add("hidden");
+    } else if (snapshot.unsyncedReason === "unlinkedPom") {
+      els.txtUnsyncedBanner.textContent = s.unlinkedPomBanner;
+      els.btnUnsyncedReimport.classList.remove("hidden");
+    } else {
+      els.txtUnsyncedBanner.textContent = s.unsyncedBanner;
+      els.btnUnsyncedReimport.classList.remove("hidden");
+    }
+  }
 
   renderHistoryMenu();
 }
@@ -826,9 +838,11 @@ async function bootstrap() {
     }
   }
   let pomXmlText = "";
+  let pomFileName = "";
   try {
     const doc = await window.openidea?.document?.get?.();
     if (doc?.text) pomXmlText = doc.text;
+    if (doc?.name) pomFileName = String(doc.name);
     window.openidea?.document?.onChange?.(() => {
       if (snapshot) {
         snapshot.stale = true;
@@ -838,7 +852,7 @@ async function bootstrap() {
   } catch {
     // non-document test harness fallback
   }
-  send({ op: "ready", pomXmlText });
+  send({ op: "ready", pomXmlText, pomFileName });
 }
 
 bootstrap();

@@ -172,6 +172,23 @@ impl MavenHelperPlugin {
         host::reload_maven()
     }
 
+    fn refresh_all_open_analyzers(&mut self, ctx: &Invocation) {
+        let mut pairs: Vec<(String, String)> = self
+            .tabs
+            .iter()
+            .map(|(id, tc)| (id.clone(), tc.pom_path.clone()))
+            .collect();
+        for (key, pom) in &self.open_web_tabs {
+            let np = norm_path(pom);
+            if !pairs.iter().any(|(_, existing)| norm_path(existing) == np) {
+                pairs.push((key.clone(), pom.clone()));
+            }
+        }
+        for (tab_id, pom_path) in pairs {
+            self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
+        }
+    }
+
     fn build_analyzer_snapshot(
         &mut self,
         tab_id: &str,
@@ -179,12 +196,77 @@ impl MavenHelperPlugin {
         ctx: &Invocation,
     ) -> AnalyzerSnapshot {
         self.refresh_settings();
-        let proj = ctx.project();
+        let proj = ctx
+            .project()
+            .or_else(|| host::projects().ok().and_then(|mut ps| ps.drain(..).next()));
         let root = proj.as_ref().and_then(|p| p.root().ok());
         let pom_rel = to_project_rel(pom_path, root.as_deref());
+        let pom_abs = if pom_path.starts_with('/')
+            || pom_path
+                .as_bytes()
+                .get(1)
+                .is_some_and(|b| *b == b':')
+        {
+            norm_path(pom_path)
+        } else if let Some(ref r) = root {
+            format!("{}/{}", r.trim_end_matches(&['/', '\\']), pom_rel)
+        } else {
+            pom_rel.clone()
+        };
+
         let projects = proj.as_ref().map(|p| self.load_projects(p)).unwrap_or_default();
-        let module = projects.iter().find(|m| to_project_rel(&m.pom, root.as_deref()) == pom_rel);
-        let synced_flag = module.map(|m| m.synced).unwrap_or(false);
+        let mut module = projects.iter().find(|m| {
+            to_project_rel(&m.pom, root.as_deref()) == pom_rel
+                || (!pom_abs.is_empty() && norm_path(&m.pom) == pom_abs)
+        });
+
+        let mut synced_deps: Vec<MavenDependencyNode> = Vec::new();
+        if let Some(ref p) = proj {
+            if !pom_abs.is_empty() && pom_abs != pom_rel {
+                synced_deps = p.maven_dependencies(&pom_abs).unwrap_or_default();
+            }
+            if synced_deps.is_empty() {
+                synced_deps = p.maven_dependencies(&pom_rel).unwrap_or_default();
+            }
+            if synced_deps.is_empty()
+                && let Some(m) = module
+                && m.pom != pom_rel
+                && m.pom != pom_abs
+            {
+                synced_deps = p.maven_dependencies(&m.pom).unwrap_or_default();
+            }
+        }
+
+        if module.is_none()
+            && let Some(root_dep) = synced_deps.first()
+        {
+            module = projects
+                .iter()
+                .find(|m| {
+                    m.group_id == root_dep.group
+                        && m.artifact_id == root_dep.artifact
+                        && (root_dep.version.is_empty() || m.version == root_dep.version)
+                })
+                .or_else(|| {
+                    projects.iter().find(|m| {
+                        !root_dep.artifact.is_empty()
+                            && m.group_id == root_dep.group
+                            && m.artifact_id == root_dep.artifact
+                    })
+                });
+        }
+
+        let synced_flag = if let Some(m) = module {
+            m.synced && !synced_deps.is_empty()
+        } else if !synced_deps.is_empty() {
+            projects.iter().any(|m| m.synced)
+                || synced_deps
+                    .iter()
+                    .any(|n| n.size_bytes.is_some() || n.parent.is_some_and(|p| p > 0))
+        } else {
+            false
+        };
+
         let project_name = module
             .map(format_module_title)
             .unwrap_or_else(|| {
@@ -199,17 +281,23 @@ impl MavenHelperPlugin {
                 }
             });
 
-        let synced_deps: Vec<MavenDependencyNode> = proj
-            .as_ref()
-            .and_then(|p| p.maven_dependencies(&pom_rel).ok())
-            .unwrap_or_default();
         let pom_xml = if synced_deps.is_empty() {
             self.read_pom_text(&pom_rel, Some(ctx))
         } else {
             None
         };
         let (raw_nodes, effective_synced) =
-            prepare_nodes(&synced_deps, pom_xml.as_deref(), synced_flag && !synced_deps.is_empty());
+            prepare_nodes(&synced_deps, pom_xml.as_deref(), synced_flag);
+
+        let unsynced_reason = if effective_synced {
+            None
+        } else if module.is_some() || !synced_deps.is_empty() {
+            Some("notSynced".to_owned())
+        } else if pom_file_name(&pom_rel) != "pom.xml" {
+            Some("unlinkedAlternatePom".to_owned())
+        } else {
+            Some("unlinkedPom".to_owned())
+        };
 
         let stale = self.stale_poms.contains(&pom_rel)
             || module.is_some_and(|m| m.stale);
@@ -218,7 +306,7 @@ impl MavenHelperPlugin {
             .get(tab_id)
             .and_then(|t| t.selected_key.clone());
         let zh = self.is_zh();
-        build_snapshot(
+        let mut snap = build_snapshot(
             tab_id,
             &pom_rel,
             &project_name,
@@ -229,7 +317,9 @@ impl MavenHelperPlugin {
             &self.settings,
             selected.as_deref(),
             i18n::strings(zh),
-        )
+        );
+        snap.unsynced_reason = unsynced_reason;
+        snap
     }
 
     fn post_analyzer_message_to(&self, web_tab_key: Option<&str>, pom_rel: &str, payload: &str) {
@@ -320,7 +410,7 @@ impl MavenHelperPlugin {
             key.to_owned()
         } else if let Some(prev) = self.tabs.get(&tab_id) {
             prev.pom_path.clone()
-        } else if let Some(matched) = self.resolve_pom_from_text(&msg.pom_xml_text, ctx) {
+        } else if let Some(matched) = self.resolve_pom_from_text(&msg.pom_xml_text, &msg.pom_file_name, ctx) {
             matched
         } else {
             self.resolve_pom_for_command(ctx).unwrap_or_default()
@@ -555,6 +645,8 @@ impl MavenHelperPlugin {
             }
             "reimport" => {
                 self.reload_maven_with_task()?;
+                self.stale_poms.clear();
+                self.refresh_all_open_analyzers(ctx);
             }
             "openInTab" => {
                 self.open_analyzer_web_tab(&pom_path, ctx)?;
@@ -629,41 +721,72 @@ impl MavenHelperPlugin {
         None
     }
 
-    fn resolve_pom_from_text(&mut self, pom_xml_text: &str, ctx: &Invocation) -> Option<String> {
+    fn resolve_pom_from_text(&mut self, pom_xml_text: &str, pom_file_name: &str, ctx: &Invocation) -> Option<String> {
         let trimmed = pom_xml_text.trim();
         if trimmed.is_empty() {
             return None;
         }
         let proj = ctx.project()?;
         let root_path = proj.root().ok();
+        let wanted_name = pom_file_name.trim();
         if let Some(editor) = ctx.editor() {
             let rel = to_project_rel(&editor.path(), root_path.as_deref());
             if is_pom_file_path(&rel)
+                && (wanted_name.is_empty() || crate::pom_file_name(&rel) == wanted_name)
                 && editor.document().ok().is_some_and(|d| d.text.trim() == trimmed)
             {
                 return Some(rel);
             }
         }
         let projects = self.load_projects(&proj);
-        // 1. Exact file content match
+        if !wanted_name.is_empty() && wanted_name != "pom.xml" {
+            if self
+                .read_pom_text(wanted_name, Some(ctx))
+                .is_some_and(|c| c.trim() == trimmed)
+            {
+                return Some(wanted_name.to_owned());
+            }
+            for m in &projects {
+                let dir = to_project_rel(&m.dir, root_path.as_deref());
+                let cand = if dir.is_empty() {
+                    wanted_name.to_owned()
+                } else {
+                    format!("{}/{wanted_name}", dir.trim_end_matches('/'))
+                };
+                if self
+                    .read_pom_text(&cand, Some(ctx))
+                    .is_some_and(|c| c.trim() == trimmed)
+                {
+                    return Some(cand);
+                }
+            }
+        }
+        // 1. Exact file content match across linked Maven POMs
         for m in &projects {
             let rel = to_project_rel(&m.pom, root_path.as_deref());
-            if let Ok(content) = proj.read_file(&rel)
-                && content.trim() == trimmed
+            if !wanted_name.is_empty() && crate::pom_file_name(&rel) != wanted_name {
+                continue;
+            }
+            if self
+                .read_pom_text(&rel, Some(ctx))
+                .or_else(|| proj.read_file(&m.pom).ok())
+                .is_some_and(|content| content.trim() == trimmed)
             {
                 return Some(rel);
             }
         }
-        // 2. Artifact/group coordinate match from parsed XML root
-        let static_nodes = pom_xml::parse_static_dependencies(pom_xml_text);
-        if let Some(root) = static_nodes.first()
-            && let Some(m) = projects.iter().find(|m| {
-                !root.artifact.is_empty()
-                    && m.artifact_id == root.artifact
-                    && (root.group.is_empty() || m.group_id == root.group)
-            })
-        {
-            return Some(to_project_rel(&m.pom, root_path.as_deref()));
+        // 2. Artifact/group coordinate match from parsed XML root (standard pom.xml only)
+        if wanted_name.is_empty() || wanted_name == "pom.xml" {
+            let static_nodes = pom_xml::parse_static_dependencies(pom_xml_text);
+            if let Some(root) = static_nodes.first()
+                && let Some(m) = projects.iter().find(|m| {
+                    !root.artifact.is_empty()
+                        && m.artifact_id == root.artifact
+                        && (root.group.is_empty() || m.group_id == root.group)
+                })
+            {
+                return Some(to_project_rel(&m.pom, root_path.as_deref()));
+            }
         }
         None
     }
@@ -1074,6 +1197,8 @@ struct AnalyzerMsg {
     #[serde(default)]
     pom_path: String,
     #[serde(default)]
+    pom_file_name: String,
+    #[serde(default)]
     pom_xml_text: String,
     #[serde(default)]
     doc_version: Option<u64>,
@@ -1199,6 +1324,8 @@ impl Plugin for MavenHelperPlugin {
             }
             "reimport" => {
                 self.reload_maven_with_task()?;
+                self.stale_poms.clear();
+                self.refresh_all_open_analyzers(ctx);
                 Ok(None)
             }
             "open-settings" => {
@@ -1257,14 +1384,7 @@ impl Plugin for MavenHelperPlugin {
             }
         }
         if refresh_analyzers {
-            let tabs: Vec<(String, String)> = self
-                .tabs
-                .iter()
-                .map(|(id, tc)| (id.clone(), tc.pom_path.clone()))
-                .collect();
-            for (tab_id, pom_path) in tabs {
-                self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
-            }
+            self.refresh_all_open_analyzers(ctx);
         }
     }
 }
@@ -1387,6 +1507,8 @@ impl Views for MavenHelperPlugin {
                 }
                 "reimport" => {
                     self.reload_maven_with_task()?;
+                    self.stale_poms.clear();
+                    self.refresh_all_open_analyzers(ctx);
                 }
                 "openSettings" => {
                     host::open_settings(None)?;
@@ -1447,7 +1569,13 @@ impl RunAnything for MavenHelperPlugin {
             .unwrap_or_default();
 
         match rest {
-            "reimport" => self.reload_maven_with_task().is_ok(),
+            "reimport" => {
+                let ok = self.reload_maven_with_task().is_ok();
+                if ok {
+                    self.stale_poms.clear();
+                }
+                ok
+            }
             "terminal" => open_module_terminal(Some(project), &dir).is_ok(),
             "analyzer" => {
                 let _ = host::open_location(&pom, 0, 0);
@@ -2810,5 +2938,158 @@ class AppTest {
         assert_eq!(lib_a.direct_size, Some(100));
         // Deduplicated common (50) + lib-a (100); OmittedForConflict (40) is excluded.
         assert_eq!(lib_a.deep_size, Some(150));
+    }
+
+    #[test]
+    fn multi_pom_workspace_uses_abs_path_refreshes_on_reimport_and_reports_unlinked_reasons() {
+        let host = MockHost::install();
+        host.set_project_root(Some("/ws"));
+        let root_pom = "<project><groupId>com.ws</groupId><artifactId>app</artifactId><version>1.0.0</version><dependencies><dependency><groupId>org.a</groupId><artifactId>lib-a</artifactId><version>1.0.0</version></dependency></dependencies></project>";
+        let alt_pom = "<project><groupId>com.ws</groupId><artifactId>app</artifactId><version>1.0.0</version><dependencies><dependency><groupId>org.alt</groupId><artifactId>alt-only</artifactId><version>2.0.0</version></dependency></dependencies></project>";
+        let extra_pom = "<project><groupId>com.ws</groupId><artifactId>extra</artifactId><version>1.0.0</version><dependencies><dependency><groupId>org.extra</groupId><artifactId>extra-dep</artifactId><version>1.0.0</version></dependency></dependencies></project>";
+        let svc_b_pom = "<project><groupId>com.ws</groupId><artifactId>svc-b</artifactId><version>1.0.0</version></project>";
+        host.add_file("/ws/pom.xml", root_pom);
+        host.add_file("/ws/pom-dev.xml", alt_pom);
+        host.add_file("/ws/extra/pom.xml", extra_pom);
+        host.add_file("/ws/svc-b/pom.xml", svc_b_pom);
+
+        let proj_root = MavenProjectInfo {
+            pom: "pom.xml".into(),
+            dir: ".".into(),
+            group_id: "com.ws".into(),
+            artifact_id: "app".into(),
+            version: "1.0.0".into(),
+            packaging: "jar".into(),
+            display_name: "app".into(),
+            parent: None,
+            modules: vec![],
+            aggregated: false,
+            plugins: vec![],
+            profiles: vec![],
+            synced: true,
+            stale: false,
+        };
+        let proj_svc_b = MavenProjectInfo {
+            pom: "pom.xml".into(),
+            dir: "/ws/svc-b".into(),
+            group_id: "com.ws".into(),
+            artifact_id: "svc-b".into(),
+            version: "1.0.0".into(),
+            packaging: "jar".into(),
+            display_name: "svc-b".into(),
+            parent: None,
+            modules: vec![],
+            aggregated: false,
+            plugins: vec![],
+            profiles: vec![],
+            synced: true,
+            stale: false,
+        };
+        host.set_maven_projects(vec![proj_root, proj_svc_b]);
+        host.set_maven_dependencies(
+            "pom.xml",
+            vec![MavenDependencyNode {
+                group: "com.ws".into(),
+                artifact: "app".into(),
+                version: "1.0.0".into(),
+                kind: "jar".into(),
+                classifier: None,
+                scope: String::new(),
+                optional: false,
+                status: DependencyStatus::Resolved,
+                requested_version: None,
+                size_bytes: None,
+                parent: None,
+            }],
+        );
+        host.set_maven_dependencies(
+            "/ws/svc-b/pom.xml",
+            vec![
+                MavenDependencyNode {
+                    group: "com.ws".into(),
+                    artifact: "svc-b".into(),
+                    version: "1.0.0".into(),
+                    kind: "jar".into(),
+                    classifier: None,
+                    scope: String::new(),
+                    optional: false,
+                    status: DependencyStatus::Resolved,
+                    requested_version: None,
+                    size_bytes: None,
+                    parent: None,
+                },
+                MavenDependencyNode {
+                    group: "org.b".into(),
+                    artifact: "transitive-b".into(),
+                    version: "3.1.0".into(),
+                    kind: "jar".into(),
+                    classifier: None,
+                    scope: "compile".into(),
+                    optional: false,
+                    status: DependencyStatus::Resolved,
+                    requested_version: None,
+                    size_bytes: Some(2048),
+                    parent: Some(0),
+                },
+            ],
+        );
+
+        let mut plugin = MavenHelperPlugin::default();
+        plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        let inv = host.invocation();
+
+        // 1. Multi-root workspace member (`svc-b/pom.xml`) resolves via `pom_abs` even when
+        //    `maven_projects` reports `pom = "pom.xml"`.
+        plugin.ui_state.view_mode = AnalyzerViewMode::List;
+        let snap_svc_b = plugin.build_analyzer_snapshot("t-b", "/ws/svc-b/pom.xml", &inv);
+        assert!(snap_svc_b.synced);
+        assert_eq!(snap_svc_b.unsynced_reason, None);
+        assert_eq!(snap_svc_b.project_name, "svc-b");
+        assert_eq!(snap_svc_b.items.len(), 1);
+        assert_eq!(snap_svc_b.items[0].artifact_id, "transitive-b");
+
+        // 2. Unlinked standard POM vs unlinked alternate `pom-*.xml` report accurate reasons.
+        let snap_unlinked = plugin.build_analyzer_snapshot("t-extra", "extra/pom.xml", &inv);
+        assert!(!snap_unlinked.synced);
+        assert_eq!(snap_unlinked.unsynced_reason.as_deref(), Some("unlinkedPom"));
+
+        let snap_alt = plugin.build_analyzer_snapshot("t-alt", "pom-dev.xml", &inv);
+        assert!(!snap_alt.synced);
+        assert_eq!(snap_alt.unsynced_reason.as_deref(), Some("unlinkedAlternatePom"));
+
+        // 3. `resolve_pom_from_text` with `pom_file_name = "pom-dev.xml"` resolves `pom-dev.xml`
+        //    instead of falling back to `pom.xml` with identical `<artifactId>`.
+        let resolved_alt = plugin.resolve_pom_from_text(alt_pom, "pom-dev.xml", &inv);
+        assert_eq!(resolved_alt.as_deref(), Some("pom-dev.xml"));
+
+        // 4. Clicking `reimport` triggers reload AND immediately pushes a fresh snapshot for open tabs.
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(
+                    serde_json::json!({"op": "ready", "tabId": "t-b", "pomPath": "/ws/svc-b/pom.xml"})
+                        .to_string(),
+                ),
+                &inv,
+            )
+            .unwrap();
+        let before = host.view_messages().len();
+        plugin
+            .handle(
+                VIEW_ANALYZER,
+                ViewEvent::Message(
+                    serde_json::json!({"op": "reimport", "tabId": "t-b", "pomPath": "/ws/svc-b/pom.xml"})
+                        .to_string(),
+                ),
+                &inv,
+            )
+            .unwrap();
+        let after_msgs = host.view_messages();
+        assert!(after_msgs.len() > before);
+        assert!(
+            after_msgs[before..]
+                .iter()
+                .any(|(v, m)| v == VIEW_ANALYZER && m.contains("\"op\":\"snapshot\"") && m.contains("\"tabId\":\"t-b\"") && m.contains("\"synced\":true"))
+        );
     }
 }

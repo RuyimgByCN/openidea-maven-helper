@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.4
+- Fixed Dependency Analyzer showing stale *"Maven model is not synced yet"* across multi-POM / multi-root workspaces by resolving `maven_dependencies` with full project-rooted POM paths (`pom_abs`) before falling back to relative paths and matching synced modules by coordinates when needed.
+- Pushed refreshed snapshots to all open analyzer tabs immediately after **Reimport** completes, with `host::projects()` fallback when invoked from background events.
+- Disambiguated open tabs (`pom-*.xml` vs `pom.xml`) via `doc.name` (`pomFileName`) during bootstrap so alternate POMs sharing coordinates don't resolve to the wrong module.
+- Differentiated unlinked standard `pom.xml` vs unlinked `pom-*.xml` vs linked-but-unsynced modules in the info banner so users see exact next steps (e.g., `Add as Maven Project`).
+
 ## 1.1.3
 - Moved the three quick-action buttons (`quick-run`, `reimport`, `open-terminal`) from `customEditor.toolbar` (which occupied a dedicated row above `pom.xml`) to the editor tab strip's top-right corner (`editor.title`), dynamically scoped to focused `pom.xml` / `pom-*.xml` editors via `plugin.ruyimg.maven-helper.isPom`.
 - Aligned the Dependency Analyzer header and search box layout with JetBrains Maven Helper's original `GuiForm`: top action bar (`Refresh UI`, `Reimport`, conflict status pill, `Open in Tab`, `Ask Agent`, settings) above a clean 3-row mode/search/option grid placing the search input beside `Conflicts` and above `Show GroupId` / `Show Size` / `Hide Test Scope`, with `Expand All` / `Collapse All` aligned beside `All Dependencies as Tree`.
