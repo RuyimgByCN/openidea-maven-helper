@@ -12,7 +12,7 @@ use goals::{
     tokenize_args,
 };
 use modules::{format_module_title, norm_path, resolve_current_module, resolve_root_module, to_project_rel};
-use openidea_plugin::views::{TabPlacement, View, ViewEvent, Viewport, Views, WebTab};
+use openidea_plugin::views::{TabBadge, TabPlacement, View, ViewEvent, Viewport, Views, WebTab};
 use openidea_plugin::{
     Context, Error, Event, EventKind, Invocation, MavenDependencyNode, MavenPluginInfo,
     MavenProjectInfo, MavenRunRequest, NewTask, NotificationLevel, Position, Plugin, Project,
@@ -230,6 +230,26 @@ impl MavenHelperPlugin {
         }
     }
 
+    fn sync_analyzer_tab_badge(&self, key: &str, conflict_count: usize) {
+        if conflict_count > 0 {
+            let count = conflict_count.to_string();
+            let tooltip = if self.is_zh() {
+                format!("{conflict_count} 个依赖冲突")
+            } else {
+                format!("{conflict_count} dependency conflict(s)")
+            };
+            let _ = host::set_web_tab_badge(
+                VIEW_ANALYZER_TAB,
+                key,
+                TabBadge::Danger,
+                Some(&count),
+                Some(&tooltip),
+            );
+        } else {
+            let _ = host::set_web_tab_badge(VIEW_ANALYZER_TAB, key, TabBadge::None, None, None);
+        }
+    }
+
     fn open_analyzer_web_tab(&mut self, pom_path: &str, ctx: &Invocation) -> Result<(), Error> {
         let root = ctx.project().and_then(|p| p.root().ok());
         let pom_rel = to_project_rel(pom_path, root.as_deref());
@@ -238,7 +258,9 @@ impl MavenHelperPlugin {
         wt.placement = TabPlacement::BesideRight;
         wt.params = Some(json!({ "pomPath": pom_rel }).to_string());
         host::open_web_tab(&wt)?;
-        self.open_web_tabs.insert(pom_rel.clone(), pom_rel);
+        self.open_web_tabs.insert(pom_rel.clone(), pom_rel.clone());
+        let snap = self.build_analyzer_snapshot(&pom_rel, &pom_rel, ctx);
+        self.sync_analyzer_tab_badge(&pom_rel, snap.counts.conflict_count);
         Ok(())
     }
 
@@ -256,6 +278,7 @@ impl MavenHelperPlugin {
         for (key, tracked_pom) in &self.open_web_tabs {
             if norm_path(tracked_pom) == norm_path(&pom_rel) {
                 let _ = host::post_tab_message(VIEW_ANALYZER_TAB, key, &payload);
+                self.sync_analyzer_tab_badge(key, snap.counts.conflict_count);
             }
         }
     }
@@ -2321,5 +2344,129 @@ class AppTest {
             .unwrap_err();
         assert!(matches!(cfg_err, Error::Failed(_)));
         assert!(host.maven_runs().is_empty());
+    }
+
+    #[test]
+    fn api_124_analyzer_web_tab_displays_and_clears_conflict_badge() {
+        let host = MockHost::install().with_capabilities(&[
+            "project.read",
+            "editor.read",
+            "build.read",
+            "build.run",
+            "storage",
+            "events",
+        ]);
+        host.set_project_root(Some("/repo"));
+        host.set_maven_projects(vec![MavenProjectInfo {
+            pom: "pom.xml".into(),
+            dir: String::new(),
+            group_id: "com.example".into(),
+            artifact_id: "demo".into(),
+            version: "1.0.0".into(),
+            packaging: "jar".into(),
+            display_name: "demo".into(),
+            parent: None,
+            modules: vec![],
+            aggregated: false,
+            plugins: vec![],
+            profiles: vec![],
+            synced: true,
+            stale: false,
+        }]);
+        host.set_maven_dependencies(
+            "pom.xml",
+            vec![
+                MavenDependencyNode {
+                    group: "com.example".into(),
+                    artifact: "demo".into(),
+                    version: "1.0.0".into(),
+                    kind: "jar".into(),
+                    classifier: None,
+                    scope: "compile".into(),
+                    optional: false,
+                    status: DependencyStatus::Resolved,
+                    requested_version: None,
+                    size_bytes: None,
+                    parent: None,
+                },
+                MavenDependencyNode {
+                    group: "com.google.guava".into(),
+                    artifact: "guava".into(),
+                    version: "32.1.3-jre".into(),
+                    kind: "jar".into(),
+                    classifier: None,
+                    scope: "compile".into(),
+                    optional: false,
+                    status: DependencyStatus::Resolved,
+                    requested_version: None,
+                    size_bytes: None,
+                    parent: Some(0),
+                },
+                MavenDependencyNode {
+                    group: "com.google.guava".into(),
+                    artifact: "guava".into(),
+                    version: "31.1-jre".into(),
+                    kind: "jar".into(),
+                    classifier: None,
+                    scope: "compile".into(),
+                    optional: false,
+                    status: DependencyStatus::OmittedForConflict,
+                    requested_version: Some("31.1-jre".into()),
+                    size_bytes: None,
+                    parent: Some(0),
+                },
+            ],
+        );
+
+        let mut plugin = MavenHelperPlugin::default();
+        plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        let inv = host.invocation();
+
+        plugin.run_command("open-dependency-analyzer-tab", &inv, None).unwrap();
+        assert_eq!(
+            host.web_tab_badge_texts()
+                .get(&(VIEW_ANALYZER_TAB.to_owned(), "pom.xml".to_owned()))
+                .map(String::as_str),
+            Some("1")
+        );
+
+        // Clearing conflict nodes clears the WebTab pill badge.
+        host.set_maven_dependencies(
+            "pom.xml",
+            vec![
+                MavenDependencyNode {
+                    group: "com.example".into(),
+                    artifact: "demo".into(),
+                    version: "1.0.0".into(),
+                    kind: "jar".into(),
+                    classifier: None,
+                    scope: "compile".into(),
+                    optional: false,
+                    status: DependencyStatus::Resolved,
+                    requested_version: None,
+                    size_bytes: None,
+                    parent: None,
+                },
+                MavenDependencyNode {
+                    group: "com.google.guava".into(),
+                    artifact: "guava".into(),
+                    version: "32.1.3-jre".into(),
+                    kind: "jar".into(),
+                    classifier: None,
+                    scope: "compile".into(),
+                    optional: false,
+                    status: DependencyStatus::Resolved,
+                    requested_version: None,
+                    size_bytes: None,
+                    parent: Some(0),
+                },
+            ],
+        );
+        plugin.push_analyzer_snapshot("tab-wt", "pom.xml", &inv);
+        assert!(
+            !host
+                .web_tab_badge_texts()
+                .contains_key(&(VIEW_ANALYZER_TAB.to_owned(), "pom.xml".to_owned()))
+        );
     }
 }
