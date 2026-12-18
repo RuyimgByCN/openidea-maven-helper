@@ -1,6 +1,6 @@
 [package]
 name = "openidea-maven-helper"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2024"
 description = "JetBrains Maven Helper ported to OpenIDEA: Dependency Analyzer (Conflicts, All Dependencies List/Tree, Reverse Usage Paths, Size, Exclude/Remove/Jump to Source), Quick Run Maven Goal & Root Module popups, Surefire/Failsafe Test File runner, Plugin-Aware Goals, Aliases/Macros, Terminal Mode (mvnd), and Run Anything (`mh`)."
 license = "Apache-2.0"
@@ -13,7 +13,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.60" }
+openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.61" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -2,13 +2,14 @@
 
 An independent Rust/WebAssembly port of [JetBrains Maven Helper](https://plugins.jetbrains.com/plugin/7179-mavenhelper) (`krasa/MavenHelper`) for OpenIDEA.
 
-- **Minimum OpenIDEA version**: `v0.1.60` (Plugin API `^1.23`)
+- **Minimum OpenIDEA version**: `v0.1.61` (Plugin API `^1.24`)
 - **Publisher ID**: `ruyimg.maven-helper`
 - **License**: Apache License 2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE))
 
 ## Features
 
-- **Dependency Analyzer (`pom.xml` / `pom-*.xml` Custom Editor & WebTab)**:
+- **Dependency Analyzer (`pom.xml` / `pom-*.xml` Bottom Custom Editor Tabs & WebTab)**:
+  - Opens `pom.xml` / `pom-*.xml` on the default **Text** editor tab with an IntelliJ IDEA-style bottom **Text** | **Dependency Analyzer** tab strip (`layout = "tabs"`)
   - **Conflicts** / **All Dependencies as List** / **All Dependencies as Tree** views, plus **Open in Tab** (`webTabs`), **Ask Agent** (optional conflict resolution helper), and `pom.xml` editor toolbar quick actions (`customEditor.toolbar`)
   - Search with persistent history dropdown, **Filter** tree pruning, **Hide Test Scope**, **Show GroupId**, **Show Size**, **Expand All**, **Collapse All**, **Refresh UI**, and **Reimport**
   - Reverse dependency usage tree showing every parent chain that pulls in an artifact or causes a version conflict
@@ -21,7 +22,7 @@ An independent Rust/WebAssembly port of [JetBrains Maven Helper](https://plugins
 - **Terminal Execution**:
   - **Open Terminal at Current Maven Module Path**
   - Optional integrated terminal mode (`runInTerminal = true`) supporting `mvn` or `mvnd`. Projects using Maven Wrapper (`./mvnw`) work out-of-the-box via OpenIDEA's built-in Maven runner (`runInTerminal = false`).
-  - Unlinked standalone `pom-*.xml` files (with no linked `pom.xml` in the same directory) require **Run goals in integrated terminal** (`runInTerminal = true`) on OpenIDEA `v0.1.60`, since OpenIDEA's built-in Maven runner requires a linked Maven module in the project model.
+  - Unlinked standalone `pom-*.xml` files (with no linked `pom.xml` in the same directory) require **Run goals in integrated terminal** (`runInTerminal = true`) on OpenIDEA `v0.1.61`, since OpenIDEA's built-in Maven runner requires a linked Maven module in the project model.
 
 ## Capabilities & Permissions
 
@@ -48,7 +49,7 @@ Review these permissions before installing. OpenIDEA enforces each capability at
 
 ## Build, Test, Validate & Package
 
-Requires Rust nightly with the `wasm32-wasip2` target (`rustup target add wasm32-wasip2 --toolchain nightly`) and the `openidea-plugin` CLI from OpenIDEA `v0.1.60`+:
+Requires Rust nightly with the `wasm32-wasip2` target (`rustup target add wasm32-wasip2 --toolchain nightly`) and the `openidea-plugin` CLI from OpenIDEA `v0.1.61`+:
 
 ```bash
 cargo +nightly test --lib
@@ -63,5 +64,5 @@ To create a signed `.oiplugin` archive:
 openidea-plugin pack . \
   --key /path/to/publisher.key \
   --publisher ruyimg \
-  --out ruyimg.maven-helper-1.0.1.oiplugin
+  --out ruyimg.maven-helper-1.1.0.oiplugin
 ```

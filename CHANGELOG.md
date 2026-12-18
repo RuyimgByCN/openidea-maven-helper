@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0
+- Switched `pom.xml` and `pom-*.xml` **Dependency Analyzer** custom editor from side-by-side split (`layout = "split"`) to IntelliJ IDEA-style bottom tabs (`layout = "tabs"`), opening on the default **Text** editor tab with a bottom **Text** | **Dependency Analyzer** tab strip.
+- Updated `openidea-plugin` SDK dependency and `engines.openidea` minimum requirement to `^1.24` (OpenIDEA `v0.1.61`).
+
 ## 1.0.1
 - Added `pom-*.xml` custom POM file support:
   - **Dependency Analyzer** opens on both `pom.xml` and `pom-*.xml`, displays dynamic direct-dependency file badges, tracks `file-saved` stale status for `pom-*.xml`, and resolves relative parent POM `<relativePath>` entries ending in `.xml`.

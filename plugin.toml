@@ -1,15 +1,15 @@
 id = "ruyimg.maven-helper"
 name = "Maven Helper"
-version = "1.0.1"
+version = "1.1.0"
 description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
 description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.0.1 — Added pom-*.xml custom POM support (built-in runner strictly gated on linked Maven models with integrated terminal guidance for unlinked alternate POMs), Dependency Analyzer WebTab (`Open in Tab`), custom editor toolbar quick actions, and optional Ask Agent conflict resolution helper."
+change-notes = "1.1.0 — Switched pom.xml / pom-*.xml Dependency Analyzer custom editor to IntelliJ IDEA-style bottom Text | Dependency Analyzer tabs (layout = \"tabs\") and updated minimum OpenIDEA Plugin API to ^1.24 (v0.1.61)."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
-engines.openidea = "^1.23"
+engines.openidea = "^1.24"
 wasm = "dist/plugin.wasm"
 icon = "icons/maven_helper.svg"
 icon-dark = "icons/maven_helper_dark.svg"
@@ -247,8 +247,7 @@ id = "dependency-analyzer"
 title = "Dependency Analyzer"
 patterns = ["pom.xml", "pom-*.xml"]
 priority = "default"
-# Uses "split" until OpenIDEA lands bottom custom-editor tab strips (`layout = "tabs"`).
-layout = "split"
+layout = "tabs"
 web = "web/analyzer.html"
 
 [[contributes.webTabs]]
