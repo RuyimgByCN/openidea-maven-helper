@@ -1,12 +1,12 @@
 id = "ruyimg.maven-helper"
 name = "Maven Helper"
-version = "1.1.1"
+version = "1.1.2"
 description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
 description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.1.1 — OpenIDEA v0.1.61 (API 1.24): shows dependency conflict count pill badges on the Dependency Analyzer WebTab, restores transient tree selection/expansion state across view moves, and syncs restored WebTabs automatically."
+change-notes = "1.1.2 — Use distinct OpenIDEA built-in icons (run, refresh, terminal) for the three pom.xml / pom-*.xml custom editor toolbar commands instead of repeating the plugin icon."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
 engines.openidea = "^1.24"
@@ -63,7 +63,7 @@ optional = [
 [[contributes.commands]]
 id = "quick-run"
 title = "Run Maven Goal..."
-icon = "icons/maven_helper.svg"
+icon = "run"
 
 [[contributes.commands]]
 id = "quick-run-root"
@@ -88,12 +88,12 @@ title = "Maven Helper: Debug Test File"
 [[contributes.commands]]
 id = "open-terminal"
 title = "Open Terminal at Current Maven Module Path"
-icon = "icons/maven_helper.svg"
+icon = "terminal"
 
 [[contributes.commands]]
 id = "reimport"
 title = "Maven Helper: Reimport Maven Projects"
-icon = "icons/maven_helper.svg"
+icon = "refresh"
 
 [[contributes.commands]]
 id = "open-settings"

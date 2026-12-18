@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.2
+- Assigned distinct OpenIDEA built-in icons (`run`, `refresh`, `terminal`) to the `quick-run`, `reimport`, and `open-terminal` commands so the three `pom.xml` / `pom-*.xml` custom editor toolbar buttons are visually distinct and adapt automatically to light/dark themes.
+
 ## 1.1.1
 - Show live dependency conflict count pill badges (`TabBadge::Danger`, clamped cleanly to `99+`) on `dependency-analyzer-tab` WebTabs.
 - Preserve transient Dependency Analyzer tree selection (`selectedLeftId`, `selectedRightId`, `selectedKey`) and expansion state across view moves (Detach / Re-dock), pre-populating `selectedKey` before initial snapshot push and cleaning up on `ProjectClosed`.

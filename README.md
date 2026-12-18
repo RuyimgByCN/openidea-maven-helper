@@ -64,5 +64,5 @@ To create a signed `.oiplugin` archive:
 openidea-plugin pack . \
   --key /path/to/publisher.key \
   --publisher ruyimg \
-  --out ruyimg.maven-helper-1.1.0.oiplugin
+  --out ruyimg.maven-helper-1.1.2.oiplugin
 ```

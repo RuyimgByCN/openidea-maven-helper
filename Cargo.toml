@@ -1,6 +1,6 @@
 [package]
 name = "openidea-maven-helper"
-version = "1.1.1"
+version = "1.1.2"
 edition = "2024"
 description = "JetBrains Maven Helper ported to OpenIDEA: Dependency Analyzer (Conflicts, All Dependencies List/Tree, Reverse Usage Paths, Size, Exclude/Remove/Jump to Source), Quick Run Maven Goal & Root Module popups, Surefire/Failsafe Test File runner, Plugin-Aware Goals, Aliases/Macros, Terminal Mode (mvnd), and Run Anything (`mh`)."
 license = "Apache-2.0"
