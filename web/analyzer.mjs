@@ -74,12 +74,15 @@ function send(msg) {
 }
 
 function rememberTransientState() {
+  const leftRow = flatLeftRows.find((r) => r.node.id === selectedLeftId);
+  const selectedKey = leftRow ? gaKey(leftRow.node) : (snapshot?.selectedKey || null);
   send({
     op: "state",
     state: {
       version: 1,
       selectedLeftId,
       selectedRightId,
+      selectedKey,
       leftExpanded: Array.from(leftExpanded).slice(0, 200),
     },
   });
@@ -345,6 +348,7 @@ function renderLeftTree() {
         e.preventDefault();
         selectedLeftId = node.id;
         renderLeftTree();
+        rememberTransientState();
         openContextMenu(e.clientX, e.clientY, node, "left");
       });
 
@@ -434,6 +438,7 @@ function renderRightTree() {
       row.addEventListener("click", () => {
         selectedRightId = node.id;
         renderRightTree();
+        rememberTransientState();
       });
 
       row.addEventListener("dblclick", () => {
@@ -450,6 +455,7 @@ function renderRightTree() {
         e.preventDefault();
         selectedRightId = node.id;
         renderRightTree();
+        rememberTransientState();
         openContextMenu(e.clientX, e.clientY, node, "right");
       });
 
@@ -584,6 +590,7 @@ for (const r of els.radios) {
     if (r.checked) {
       selectedLeftId = null;
       send({ op: "setState", viewMode: r.value });
+      rememberTransientState();
     }
   });
 }
@@ -600,6 +607,7 @@ els.chkSize.addEventListener("change", () => {
 els.chkHideTests.addEventListener("change", () => {
   selectedLeftId = null;
   send({ op: "setState", hideTests: els.chkHideTests.checked });
+  rememberTransientState();
 });
 
 els.searchInput.addEventListener("input", () => {
@@ -703,6 +711,7 @@ els.leftTree.addEventListener("keydown", (e) => {
       selectedLeftId = next.node.id;
       renderLeftTree();
       send({ op: "selectKey", selectedKey: gaKey(next.node) });
+      rememberTransientState();
     }
   } else if (e.key === "ArrowUp") {
     e.preventDefault();
@@ -711,18 +720,21 @@ els.leftTree.addEventListener("keydown", (e) => {
       selectedLeftId = prev.node.id;
       renderLeftTree();
       send({ op: "selectKey", selectedKey: gaKey(prev.node) });
+      rememberTransientState();
     }
   } else if (e.key === "ArrowRight" && idx >= 0) {
     const n = flatLeftRows[idx].node;
     if (n.children?.length && !leftExpanded.has(n.id)) {
       leftExpanded.add(n.id);
       renderLeftTree();
+      rememberTransientState();
     }
   } else if (e.key === "ArrowLeft" && idx >= 0) {
     const n = flatLeftRows[idx].node;
     if (leftExpanded.has(n.id)) {
       leftExpanded.delete(n.id);
       renderLeftTree();
+      rememberTransientState();
     }
   } else if (e.key === "Enter" && idx >= 0) {
     const n = flatLeftRows[idx].node;
@@ -786,6 +798,9 @@ window.openidea?.onMessage?.(async (raw) => {
         if (snapshot) {
           renderLeftTree();
           renderRightTree();
+          if (typeof st.selectedKey === "string" && st.selectedKey && snapshot.selectedKey !== st.selectedKey) {
+            send({ op: "selectKey", selectedKey: st.selectedKey });
+          }
         }
       }
     }

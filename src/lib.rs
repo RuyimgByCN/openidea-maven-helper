@@ -233,7 +233,11 @@ impl MavenHelperPlugin {
 
     fn sync_analyzer_tab_badge(&self, key: &str, conflict_count: usize) {
         if conflict_count > 0 {
-            let count = conflict_count.to_string();
+            let count = if conflict_count > 99 {
+                "99+".to_owned()
+            } else {
+                conflict_count.to_string()
+            };
             let tooltip = if self.is_zh() {
                 format!("{conflict_count} 个依赖冲突")
             } else {
@@ -313,6 +317,12 @@ impl MavenHelperPlugin {
             return Ok(());
         }
 
+        if let Some(key) = web_tab_key.filter(|k| !k.is_empty()) {
+            self.open_web_tabs.insert(key.to_owned(), pom_path.clone());
+        }
+        if msg.op == "ready" && self.tabs.len() >= 32 && !self.tabs.contains_key(&tab_id) {
+            self.tabs.clear();
+        }
         let entry = self.tabs.entry(tab_id.clone()).or_insert_with(|| TabContext {
             pom_path: pom_path.clone(),
             selected_key: None,
@@ -324,20 +334,32 @@ impl MavenHelperPlugin {
                 if msg.op == "refreshUi" {
                     self.stale_poms.remove(&norm_path(&pom_path));
                 }
+                let root_key = root.as_deref().map(norm_path).unwrap_or_default();
+                let view_kind = if web_tab_key.is_some() { VIEW_ANALYZER_TAB } else { VIEW_ANALYZER };
+                let cache_key = format!("{root_key}::{view_kind}::{}", norm_path(&pom_path));
+                let cached_state = (msg.op == "ready")
+                    .then(|| self.transient_view_states.get(&cache_key).cloned())
+                    .flatten();
+                if let Some(ref state) = cached_state
+                    && let Some(sk) = state.get("selectedKey").and_then(Value::as_str)
+                    && !sk.is_empty()
+                    && let Some(tc) = self.tabs.get_mut(&tab_id)
+                {
+                    tc.selected_key = Some(sk.to_owned());
+                }
                 self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
-                if msg.op == "ready" {
-                    let root_key = root.as_deref().map(norm_path).unwrap_or_default();
-                    let view_kind = if web_tab_key.is_some() { VIEW_ANALYZER_TAB } else { VIEW_ANALYZER };
-                    let cache_key = format!("{root_key}::{view_kind}::{}", norm_path(&pom_path));
-                    if let Some(state) = self.transient_view_states.get(&cache_key) {
-                        let restore_payload = json!({
-                            "op": "restore",
-                            "tabId": tab_id,
-                            "pomPath": pom_path,
-                            "state": state,
-                        })
-                        .to_string();
-                        self.post_analyzer_message_to(web_tab_key, &pom_path, &restore_payload);
+                if let Some(state) = cached_state {
+                    let restore_payload = json!({
+                        "op": "restore",
+                        "tabId": tab_id,
+                        "pomPath": pom_path,
+                        "state": state,
+                    })
+                    .to_string();
+                    if let Some(key) = web_tab_key {
+                        let _ = host::post_tab_message(VIEW_ANALYZER_TAB, key, &restore_payload);
+                    } else {
+                        let _ = host::post_view_message(VIEW_ANALYZER, &restore_payload);
                     }
                 }
             }
@@ -348,6 +370,12 @@ impl MavenHelperPlugin {
                     let root_key = root.as_deref().map(norm_path).unwrap_or_default();
                     let view_kind = if web_tab_key.is_some() { VIEW_ANALYZER_TAB } else { VIEW_ANALYZER };
                     let cache_key = format!("{root_key}::{view_kind}::{}", norm_path(&pom_path));
+                    if self.transient_view_states.len() >= 64
+                        && !self.transient_view_states.contains_key(&cache_key)
+                        && let Some(evict) = self.transient_view_states.keys().next().cloned()
+                    {
+                        self.transient_view_states.remove(&evict);
+                    }
                     self.transient_view_states.insert(cache_key, state);
                 }
             }
@@ -1194,6 +1222,10 @@ impl Plugin for MavenHelperPlugin {
                     let prefix = format!("{}::", norm_path(closed_root));
                     self.transient_view_states
                         .retain(|k, _| !k.starts_with(&prefix));
+                    if host::projects().is_ok_and(|ps| ps.is_empty()) {
+                        self.tabs.clear();
+                        self.open_web_tabs.clear();
+                    }
                 }
                 _ => {}
             }
@@ -1229,6 +1261,14 @@ impl Views for MavenHelperPlugin {
         if view == VIEW_ANALYZER_TAB {
             if let Some(closed_key) = event.tab_closed() {
                 self.open_web_tabs.remove(&closed_key);
+                return Ok(());
+            }
+            if let Some(vis) = event.tab_visibility() {
+                if vis.visible {
+                    self.open_web_tabs
+                        .entry(vis.key.clone())
+                        .or_insert_with(|| vis.key);
+                }
                 return Ok(());
             }
             if let Some(tm) = event.tab_message() {
@@ -2503,30 +2543,85 @@ class AppTest {
                 .contains_key(&(VIEW_ANALYZER_TAB.to_owned(), "pom.xml".to_owned()))
         );
 
-        // Transient analyzer tree state survives view moves (op: "state" -> op: "ready" -> op: "restore").
+        // Transient analyzer tree state survives view moves and restores selectedKey before snapshot push.
         plugin
             .handle(
                 VIEW_ANALYZER_TAB,
                 ViewEvent::from_tab_message(
                     "pom.xml",
-                    r#"{"op":"state","tabId":"tab-wt","pomPath":"pom.xml","state":{"version":1,"selectedLeftId":"n1","leftExpanded":["n1"]}}"#,
+                    r#"{"op":"state","tabId":"tab-wt","pomPath":"pom.xml","state":{"version":1,"selectedLeftId":"n1","selectedKey":"com.google.guava:guava","leftExpanded":["n1"]}}"#,
                 ),
                 &inv,
             )
             .unwrap();
-        plugin
+        let mut restored_plugin = MavenHelperPlugin::default();
+        restored_plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        restored_plugin.transient_view_states = plugin.transient_view_states.clone();
+        host.set_maven_dependencies(
+            "pom.xml",
+            vec![
+                MavenDependencyNode {
+                    group: "com.example".into(),
+                    artifact: "demo".into(),
+                    version: "1.0.0".into(),
+                    kind: "jar".into(),
+                    classifier: None,
+                    scope: "compile".into(),
+                    optional: false,
+                    status: DependencyStatus::Resolved,
+                    requested_version: None,
+                    size_bytes: None,
+                    parent: None,
+                },
+                MavenDependencyNode {
+                    group: "com.google.guava".into(),
+                    artifact: "guava".into(),
+                    version: "32.1.3-jre".into(),
+                    kind: "jar".into(),
+                    classifier: None,
+                    scope: "compile".into(),
+                    optional: false,
+                    status: DependencyStatus::OmittedForConflict,
+                    requested_version: Some("31.1-jre".into()),
+                    size_bytes: None,
+                    parent: Some(0),
+                },
+            ],
+        );
+        restored_plugin
             .handle(
                 VIEW_ANALYZER_TAB,
                 ViewEvent::from_tab_message(
                     "pom.xml",
-                    r#"{"op":"ready","tabId":"tab-wt","pomPath":"pom.xml"}"#,
+                    r#"{"op":"ready","tabId":"tab-restored","pomPath":"pom.xml"}"#,
                 ),
                 &inv,
             )
             .unwrap();
         assert!(host.tab_messages().iter().any(|(v, k, m)| {
+            v == VIEW_ANALYZER_TAB
+                && k == "pom.xml"
+                && m.contains(r#""op":"snapshot""#)
+                && m.contains("tab-restored")
+                && m.contains(r#""selectedKey":"com.google.guava:guava""#)
+        }));
+        assert!(host.tab_messages().iter().any(|(v, k, m)| {
             v == VIEW_ANALYZER_TAB && k == "pom.xml" && m.contains(r#""op":"restore""#) && m.contains("selectedLeftId")
         }));
+        assert_eq!(
+            host.web_tab_badge_texts()
+                .get(&(VIEW_ANALYZER_TAB.to_owned(), "pom.xml".to_owned()))
+                .map(String::as_str),
+            Some("1")
+        );
+
+        restored_plugin.sync_analyzer_tab_badge("pom.xml", 12_345);
+        assert_eq!(
+            host.web_tab_badge_texts()
+                .get(&(VIEW_ANALYZER_TAB.to_owned(), "pom.xml".to_owned()))
+                .map(String::as_str),
+            Some("99+")
+        );
 
         plugin.handle_events(&[Event::ProjectClosed("/repo".into())], &inv);
         assert!(plugin.transient_view_states.is_empty());
