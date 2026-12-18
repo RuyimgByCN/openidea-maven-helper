@@ -73,6 +73,18 @@ function send(msg) {
   );
 }
 
+function rememberTransientState() {
+  send({
+    op: "state",
+    state: {
+      version: 1,
+      selectedLeftId,
+      selectedRightId,
+      leftExpanded: Array.from(leftExpanded).slice(0, 200),
+    },
+  });
+}
+
 function gaKey(node) {
   return `${node.groupId}:${node.artifactId}`;
 }
@@ -278,6 +290,7 @@ function renderLeftTree() {
         if (leftExpanded.has(node.id)) leftExpanded.delete(node.id);
         else leftExpanded.add(node.id);
         renderLeftTree();
+        rememberTransientState();
       });
       row.appendChild(chev);
 
@@ -307,6 +320,7 @@ function renderLeftTree() {
       row.addEventListener("click", () => {
         selectedLeftId = node.id;
         renderLeftTree();
+        rememberTransientState();
         send({ op: "selectKey", selectedKey: gaKey(node) });
       });
 
@@ -315,6 +329,7 @@ function renderLeftTree() {
           if (leftExpanded.has(node.id)) leftExpanded.delete(node.id);
           else leftExpanded.add(node.id);
           renderLeftTree();
+          rememberTransientState();
         } else {
           send({
             op: "jumpToSource",
@@ -625,6 +640,7 @@ els.btnExpandAll.addEventListener("click", () => {
   rightExpanded = collectAllIds(snapshot.usageTree);
   renderLeftTree();
   renderRightTree();
+  rememberTransientState();
 });
 
 els.btnCollapseAll.addEventListener("click", () => {
@@ -632,6 +648,7 @@ els.btnCollapseAll.addEventListener("click", () => {
   rightExpanded.clear();
   renderLeftTree();
   renderRightTree();
+  rememberTransientState();
 });
 
 for (const btn of [els.btnRefresh, els.btnBannerRefresh]) {
@@ -752,6 +769,24 @@ window.openidea?.onMessage?.(async (raw) => {
       if (snapshot) {
         snapshot.stale = Boolean(msg.stale);
         renderToolbar();
+      }
+    } else if (msg.op === "restore") {
+      if (msg.tabId && msg.tabId !== tabId) return;
+      const st = msg.state;
+      if (st?.version === 1) {
+        if (typeof st.selectedLeftId === "string" || st.selectedLeftId === null) {
+          selectedLeftId = st.selectedLeftId;
+        }
+        if (typeof st.selectedRightId === "string" || st.selectedRightId === null) {
+          selectedRightId = st.selectedRightId;
+        }
+        if (Array.isArray(st.leftExpanded)) {
+          leftExpanded = new Set(st.leftExpanded.filter((id) => typeof id === "string"));
+        }
+        if (snapshot) {
+          renderLeftTree();
+          renderRightTree();
+        }
       }
     }
   } catch {

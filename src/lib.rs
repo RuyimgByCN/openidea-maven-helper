@@ -62,6 +62,7 @@ pub struct MavenHelperPlugin {
     stale_poms: BTreeSet<String>,
     cached_projects: HashMap<String, Vec<MavenProjectInfo>>,
     pending_quick_run: HashMap<String, PendingQuickRun>,
+    transient_view_states: HashMap<String, Value>,
 }
 
 impl MavenHelperPlugin {
@@ -324,6 +325,31 @@ impl MavenHelperPlugin {
                     self.stale_poms.remove(&norm_path(&pom_path));
                 }
                 self.push_analyzer_snapshot(&tab_id, &pom_path, ctx);
+                if msg.op == "ready" {
+                    let root_key = root.as_deref().map(norm_path).unwrap_or_default();
+                    let view_kind = if web_tab_key.is_some() { VIEW_ANALYZER_TAB } else { VIEW_ANALYZER };
+                    let cache_key = format!("{root_key}::{view_kind}::{}", norm_path(&pom_path));
+                    if let Some(state) = self.transient_view_states.get(&cache_key) {
+                        let restore_payload = json!({
+                            "op": "restore",
+                            "tabId": tab_id,
+                            "pomPath": pom_path,
+                            "state": state,
+                        })
+                        .to_string();
+                        self.post_analyzer_message_to(web_tab_key, &pom_path, &restore_payload);
+                    }
+                }
+            }
+            "state" => {
+                if let Some(state) = msg.state.filter(|v| v.is_object())
+                    && state.to_string().len() <= 16_384
+                {
+                    let root_key = root.as_deref().map(norm_path).unwrap_or_default();
+                    let view_kind = if web_tab_key.is_some() { VIEW_ANALYZER_TAB } else { VIEW_ANALYZER };
+                    let cache_key = format!("{root_key}::{view_kind}::{}", norm_path(&pom_path));
+                    self.transient_view_states.insert(cache_key, state);
+                }
             }
             "setState" => {
                 if let Some(vm) = msg.view_mode {
@@ -1031,6 +1057,8 @@ struct AnalyzerMsg {
     root_direct_group: Option<String>,
     #[serde(default)]
     root_direct_artifact: Option<String>,
+    #[serde(default)]
+    state: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1061,6 +1089,7 @@ impl Plugin for MavenHelperPlugin {
         let _ = host::subscribe(EventKind::FileSaved);
         let _ = host::subscribe(EventKind::BuildSynced);
         let _ = host::subscribe(EventKind::SettingsChanged);
+        let _ = host::subscribe(EventKind::ProjectClosed);
         let _ = host::subscribe_paths("file-saved", &["pom.xml", "**/pom.xml", "pom-*.xml", "**/pom-*.xml"]);
         Ok(())
     }
@@ -1160,6 +1189,11 @@ impl Plugin for MavenHelperPlugin {
                 Event::Other { kind, .. } if kind == "settings-changed" => {
                     self.refresh_settings();
                     refresh_analyzers = true;
+                }
+                Event::ProjectClosed(closed_root) => {
+                    let prefix = format!("{}::", norm_path(closed_root));
+                    self.transient_view_states
+                        .retain(|k, _| !k.starts_with(&prefix));
                 }
                 _ => {}
             }
@@ -2468,5 +2502,33 @@ class AppTest {
                 .web_tab_badge_texts()
                 .contains_key(&(VIEW_ANALYZER_TAB.to_owned(), "pom.xml".to_owned()))
         );
+
+        // Transient analyzer tree state survives view moves (op: "state" -> op: "ready" -> op: "restore").
+        plugin
+            .handle(
+                VIEW_ANALYZER_TAB,
+                ViewEvent::from_tab_message(
+                    "pom.xml",
+                    r#"{"op":"state","tabId":"tab-wt","pomPath":"pom.xml","state":{"version":1,"selectedLeftId":"n1","leftExpanded":["n1"]}}"#,
+                ),
+                &inv,
+            )
+            .unwrap();
+        plugin
+            .handle(
+                VIEW_ANALYZER_TAB,
+                ViewEvent::from_tab_message(
+                    "pom.xml",
+                    r#"{"op":"ready","tabId":"tab-wt","pomPath":"pom.xml"}"#,
+                ),
+                &inv,
+            )
+            .unwrap();
+        assert!(host.tab_messages().iter().any(|(v, k, m)| {
+            v == VIEW_ANALYZER_TAB && k == "pom.xml" && m.contains(r#""op":"restore""#) && m.contains("selectedLeftId")
+        }));
+
+        plugin.handle_events(&[Event::ProjectClosed("/repo".into())], &inv);
+        assert!(plugin.transient_view_states.is_empty());
     }
 }
