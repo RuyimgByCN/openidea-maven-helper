@@ -10,7 +10,7 @@ An independent Rust/WebAssembly port of [JetBrains Maven Helper](https://plugins
 
 - **Dependency Analyzer (`pom.xml` / `pom-*.xml` Bottom Custom Editor Tabs & WebTab)**:
   - Opens `pom.xml` / `pom-*.xml` on the default **Text** editor tab with an IntelliJ IDEA-style bottom **Text** | **Dependency Analyzer** tab strip (`layout = "tabs"`)
-  - **Conflicts** / **All Dependencies as List** / **All Dependencies as Tree** views, plus **Open in Tab** (`webTabs`), **Ask Agent** (optional conflict resolution helper), and `pom.xml` editor toolbar quick actions (`customEditor.toolbar`)
+  - **Conflicts** / **All Dependencies as List** / **All Dependencies as Tree** views, plus **Open in Tab** (`webTabs`), **Ask Agent** (optional conflict resolution helper), and top-right `pom.xml` editor tab bar quick actions (`editor.title`)
   - Search with persistent history dropdown, **Filter** tree pruning, **Hide Test Scope**, **Show GroupId**, **Show Size**, **Expand All**, **Collapse All**, **Refresh UI**, and **Reimport**
   - Reverse dependency usage tree showing every parent chain that pulls in an artifact or causes a version conflict
   - Context actions: **Jump to Left Tree**, **Jump to Source** (`pom.xml` line/column), **Exclude** (adds `<exclusions>` directly in `pom.xml`), **Remove Dependency** (removes `<dependency>` from `pom.xml`), and **Copy Coordinates**
@@ -64,5 +64,5 @@ To create a signed `.oiplugin` archive:
 openidea-plugin pack . \
   --key /path/to/publisher.key \
   --publisher ruyimg \
-  --out ruyimg.maven-helper-1.1.2.oiplugin
+  --out ruyimg.maven-helper-1.1.3.oiplugin
 ```

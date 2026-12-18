@@ -183,8 +183,13 @@ pub fn build_snapshot(
         max_deep_size: Option<u64>,
     }
 
-    // Compute subtree unique deep sizes when Show Size is checked (or needed for size sort)
-    let deep_sizes = compute_deep_sizes(raw_nodes, &children_map, &visible);
+    // Compute subtree unique deep sizes only when Show Size is checked or sorting by size.
+    let need_deep_sizes = state.show_size || settings.list_sort_mode == ListSortMode::Size;
+    let deep_sizes = if need_deep_sizes {
+        compute_deep_sizes(raw_nodes, &children_map, &visible)
+    } else {
+        vec![None; raw_nodes.len()]
+    };
 
     let mut meta_map: BTreeMap<String, ArtifactMeta> = BTreeMap::new();
     for (idx, n) in raw_nodes.iter().enumerate() {
@@ -429,42 +434,96 @@ fn compute_deep_sizes(
     children_map: &[Vec<usize>],
     visible: &[bool],
 ) -> Vec<Option<u64>> {
-    fn collect_subtree(
+    let mut ga_table: HashMap<(&str, &str), usize> = HashMap::new();
+    let mut ga_ids = vec![0usize; raw_nodes.len()];
+    for (idx, n) in raw_nodes.iter().enumerate() {
+        if !visible[idx] {
+            continue;
+        }
+        let next_id = ga_table.len();
+        let id = *ga_table
+            .entry((n.group.as_str(), n.artifact.as_str()))
+            .or_insert(next_id);
+        ga_ids[idx] = id;
+    }
+
+    fn dfs(
         idx: usize,
         raw_nodes: &[MavenDependencyNode],
         children_map: &[Vec<usize>],
         visible: &[bool],
-        seen: &mut HashMap<(String, String), u64>,
-        any_size: &mut bool,
-    ) {
-        if !visible[idx] {
-            return;
+        ga_ids: &[usize],
+        visited: &mut [bool],
+        out: &mut [Option<u64>],
+    ) -> (HashMap<usize, u64>, u64) {
+        if !visible[idx] || visited[idx] {
+            return (HashMap::new(), 0);
         }
+        visited[idx] = true;
+
+        let mut map: HashMap<usize, u64> = HashMap::new();
+        let mut sum: u64 = 0;
+
+        for &cidx in &children_map[idx] {
+            let (mut child_map, mut child_sum) =
+                dfs(cidx, raw_nodes, children_map, visible, ga_ids, visited, out);
+            if child_map.is_empty() {
+                continue;
+            }
+            if child_map.len() > map.len() {
+                std::mem::swap(&mut map, &mut child_map);
+                std::mem::swap(&mut sum, &mut child_sum);
+            }
+            for (ga, sz) in child_map {
+                match map.get_mut(&ga) {
+                    Some(prev) => {
+                        if sz > *prev {
+                            sum = sum.saturating_add(sz - *prev);
+                            *prev = sz;
+                        }
+                    }
+                    None => {
+                        sum = sum.saturating_add(sz);
+                        map.insert(ga, sz);
+                    }
+                }
+            }
+        }
+
         let n = &raw_nodes[idx];
         if n.parent.is_some()
             && n.status != DependencyStatus::OmittedForConflict
             && let Some(sz) = n.size_bytes
         {
-            *any_size = true;
-            seen.entry((n.group.clone(), n.artifact.clone()))
-                .and_modify(|prev| *prev = (*prev).max(sz))
-                .or_insert(sz);
+            let ga = ga_ids[idx];
+            match map.get_mut(&ga) {
+                Some(prev) => {
+                    if sz > *prev {
+                        sum = sum.saturating_add(sz - *prev);
+                        *prev = sz;
+                    }
+                }
+                None => {
+                    sum = sum.saturating_add(sz);
+                    map.insert(ga, sz);
+                }
+            }
         }
-        for &cidx in &children_map[idx] {
-            collect_subtree(cidx, raw_nodes, children_map, visible, seen, any_size);
-        }
+
+        out[idx] = (!map.is_empty()).then_some(sum);
+        (map, sum)
     }
 
     let mut out = vec![None; raw_nodes.len()];
+    let mut visited = vec![false; raw_nodes.len()];
     for idx in 0..raw_nodes.len() {
-        if !visible[idx] {
-            continue;
+        if visible[idx] && !visited[idx] && raw_nodes[idx].parent.is_none() {
+            dfs(idx, raw_nodes, children_map, visible, &ga_ids, &mut visited, &mut out);
         }
-        let mut seen = HashMap::new();
-        let mut any_size = false;
-        collect_subtree(idx, raw_nodes, children_map, visible, &mut seen, &mut any_size);
-        if any_size {
-            out[idx] = Some(seen.values().sum());
+    }
+    for idx in 0..raw_nodes.len() {
+        if visible[idx] && !visited[idx] {
+            dfs(idx, raw_nodes, children_map, visible, &ga_ids, &mut visited, &mut out);
         }
     }
     out

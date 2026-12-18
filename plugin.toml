@@ -1,12 +1,12 @@
 id = "ruyimg.maven-helper"
 name = "Maven Helper"
-version = "1.1.2"
+version = "1.1.3"
 description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
 description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.1.2 — Use distinct OpenIDEA built-in icons (run, refresh, terminal) for the three pom.xml / pom-*.xml custom editor toolbar commands instead of repeating the plugin icon."
+change-notes = "1.1.3 — Moved pom.xml quick-action buttons to editor.title (top-right, scoped to focused pom.xml / pom-*.xml), aligned the Dependency Analyzer header & search box grid with JetBrains Maven Helper's original layout, fixed the Reimport 5s timeout crash by wrapping host::reload_maven() in a cancellable background task (60s budget), and optimized Dependency Analyzer snapshot performance."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
 engines.openidea = "^1.24"
@@ -20,6 +20,7 @@ activation = [
   "on-view:quick-run-root",
   "on-command:*",
   "on-event:file-opened",
+  "on-event:editor-focused",
   "on-event:file-saved",
   "on-event:build-synced",
   "on-event:settings-changed",
@@ -228,19 +229,19 @@ menu = "tools"
 command = "open-settings"
 
 [[contributes.menus]]
-menu = "customEditor.toolbar"
-view = "dependency-analyzer"
+menu = "editor.title"
 command = "quick-run"
+when = "plugin.ruyimg.maven-helper.isPom"
 
 [[contributes.menus]]
-menu = "customEditor.toolbar"
-view = "dependency-analyzer"
+menu = "editor.title"
 command = "reimport"
+when = "plugin.ruyimg.maven-helper.isPom"
 
 [[contributes.menus]]
-menu = "customEditor.toolbar"
-view = "dependency-analyzer"
+menu = "editor.title"
 command = "open-terminal"
+when = "plugin.ruyimg.maven-helper.isPom"
 
 [[contributes.customEditors]]
 id = "dependency-analyzer"

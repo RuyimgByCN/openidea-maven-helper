@@ -162,6 +162,16 @@ impl MavenHelperPlugin {
         fallback
     }
 
+    fn reload_maven_with_task(&self) -> Result<(), Error> {
+        let title = if self.is_zh() {
+            "正在重新导入 Maven 项目…"
+        } else {
+            "Reloading Maven projects..."
+        };
+        let _task = host::begin_task(title, true);
+        host::reload_maven()
+    }
+
     fn build_analyzer_snapshot(
         &mut self,
         tab_id: &str,
@@ -193,7 +203,11 @@ impl MavenHelperPlugin {
             .as_ref()
             .and_then(|p| p.maven_dependencies(&pom_rel).ok())
             .unwrap_or_default();
-        let pom_xml = self.read_pom_text(&pom_rel, Some(ctx));
+        let pom_xml = if synced_deps.is_empty() {
+            self.read_pom_text(&pom_rel, Some(ctx))
+        } else {
+            None
+        };
         let (raw_nodes, effective_synced) =
             prepare_nodes(&synced_deps, pom_xml.as_deref(), synced_flag && !synced_deps.is_empty());
 
@@ -320,8 +334,12 @@ impl MavenHelperPlugin {
         if let Some(key) = web_tab_key.filter(|k| !k.is_empty()) {
             self.open_web_tabs.insert(key.to_owned(), pom_path.clone());
         }
-        if msg.op == "ready" && self.tabs.len() >= 32 && !self.tabs.contains_key(&tab_id) {
-            self.tabs.clear();
+        if msg.op == "ready"
+            && self.tabs.len() >= 16
+            && !self.tabs.contains_key(&tab_id)
+            && let Some(evict) = self.tabs.keys().next().cloned()
+        {
+            self.tabs.remove(&evict);
         }
         let entry = self.tabs.entry(tab_id.clone()).or_insert_with(|| TabContext {
             pom_path: pom_path.clone(),
@@ -536,7 +554,7 @@ impl MavenHelperPlugin {
                 host::copy_to_clipboard(&text)?;
             }
             "reimport" => {
-                host::reload_maven()?;
+                self.reload_maven_with_task()?;
             }
             "openInTab" => {
                 self.open_analyzer_web_tab(&pom_path, ctx)?;
@@ -1114,6 +1132,7 @@ impl Plugin for MavenHelperPlugin {
         self.refresh_settings();
         self.ui_state = AnalyzerUiState::load();
         let _ = host::subscribe(EventKind::FileOpened);
+        let _ = host::subscribe(EventKind::EditorFocused);
         let _ = host::subscribe(EventKind::FileSaved);
         let _ = host::subscribe(EventKind::BuildSynced);
         let _ = host::subscribe(EventKind::SettingsChanged);
@@ -1179,7 +1198,7 @@ impl Plugin for MavenHelperPlugin {
                 Ok(None)
             }
             "reimport" => {
-                host::reload_maven()?;
+                self.reload_maven_with_task()?;
                 Ok(None)
             }
             "open-settings" => {
@@ -1194,6 +1213,12 @@ impl Plugin for MavenHelperPlugin {
         let mut refresh_analyzers = false;
         for ev in events {
             match ev {
+                Event::EditorFocused(path) => {
+                    let _ = host::set_context("isPom", path.as_deref().is_some_and(is_pom_file_path));
+                }
+                Event::FileOpened(path) if is_pom_file_path(path) => {
+                    let _ = host::set_context("isPom", true);
+                }
                 Event::FileSaved(path) if is_pom_file_path(path) => {
                     let root = ctx.project().and_then(|p| p.root().ok());
                     let rel = to_project_rel(path, root.as_deref());
@@ -1225,6 +1250,7 @@ impl Plugin for MavenHelperPlugin {
                     if host::projects().is_ok_and(|ps| ps.is_empty()) {
                         self.tabs.clear();
                         self.open_web_tabs.clear();
+                        let _ = host::set_context("isPom", false);
                     }
                 }
                 _ => {}
@@ -1261,6 +1287,8 @@ impl Views for MavenHelperPlugin {
         if view == VIEW_ANALYZER_TAB {
             if let Some(closed_key) = event.tab_closed() {
                 self.open_web_tabs.remove(&closed_key);
+                self.tabs.remove(&closed_key);
+                self.tabs.retain(|_, tc| norm_path(&tc.pom_path) != norm_path(&closed_key));
                 return Ok(());
             }
             if let Some(vis) = event.tab_visibility() {
@@ -1358,7 +1386,7 @@ impl Views for MavenHelperPlugin {
                     open_module_terminal(root.as_deref(), &cwd)?;
                 }
                 "reimport" => {
-                    host::reload_maven()?;
+                    self.reload_maven_with_task()?;
                 }
                 "openSettings" => {
                     host::open_settings(None)?;
@@ -1419,7 +1447,7 @@ impl RunAnything for MavenHelperPlugin {
             .unwrap_or_default();
 
         match rest {
-            "reimport" => host::reload_maven().is_ok(),
+            "reimport" => self.reload_maven_with_task().is_ok(),
             "terminal" => open_module_terminal(Some(project), &dir).is_ok(),
             "analyzer" => {
                 let _ = host::open_location(&pom, 0, 0);
@@ -2625,5 +2653,162 @@ class AppTest {
 
         plugin.handle_events(&[Event::ProjectClosed("/repo".into())], &inv);
         assert!(plugin.transient_view_states.is_empty());
+    }
+
+    #[test]
+    fn editor_title_pom_context_tracks_focused_and_closed_editors() {
+        let host = MockHost::install();
+        let mut plugin = MavenHelperPlugin::default();
+        plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        let inv = host.invocation();
+
+        plugin.handle_events(&[Event::EditorFocused(Some("/repo/pom.xml".into()))], &inv);
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(true)));
+
+        plugin.handle_events(&[Event::EditorFocused(Some("/repo/src/App.java".into()))], &inv);
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(false)));
+
+        plugin.handle_events(&[Event::EditorFocused(Some("/repo/pom-dev.xml".into()))], &inv);
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(true)));
+
+        plugin.handle_events(&[Event::EditorFocused(Some("/repo/UserMapper.xml".into()))], &inv);
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(false)));
+
+        plugin.handle_events(&[Event::FileOpened("/repo/sub/pom.xml".into())], &inv);
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(true)));
+
+        plugin.handle_events(&[Event::EditorFocused(None)], &inv);
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(false)));
+
+        plugin.handle_events(&[Event::FileOpened("/repo/pom.xml".into())], &inv);
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(true)));
+
+        host.set_project_root(None);
+        plugin.handle_events(&[Event::ProjectClosed("/repo".into())], &inv);
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(false)));
+    }
+
+    #[test]
+    fn reimport_uses_background_task_and_deep_sizes_are_lazy_and_accurate() {
+        let host = MockHost::install();
+        let mut plugin = MavenHelperPlugin::default();
+        plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        let inv = host.invocation();
+
+        plugin.run_command("reimport", &inv, None).unwrap();
+        let tasks = host.tasks();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "Reloading Maven projects...");
+        assert!(tasks[0].ended);
+
+        let nodes = vec![
+            MavenDependencyNode {
+                group: "com.example".into(),
+                artifact: "app".into(),
+                version: "1.0.0".into(),
+                kind: "pom".into(),
+                classifier: None,
+                scope: String::new(),
+                optional: false,
+                status: DependencyStatus::Resolved,
+                requested_version: None,
+                size_bytes: None,
+                parent: None,
+            },
+            MavenDependencyNode {
+                group: "org.a".into(),
+                artifact: "lib-a".into(),
+                version: "1.0.0".into(),
+                kind: "jar".into(),
+                classifier: None,
+                scope: "compile".into(),
+                optional: false,
+                status: DependencyStatus::Resolved,
+                requested_version: None,
+                size_bytes: Some(100),
+                parent: Some(0),
+            },
+            MavenDependencyNode {
+                group: "org.shared".into(),
+                artifact: "common".into(),
+                version: "2.0.0".into(),
+                kind: "jar".into(),
+                classifier: None,
+                scope: "compile".into(),
+                optional: false,
+                status: DependencyStatus::Resolved,
+                requested_version: None,
+                size_bytes: Some(50),
+                parent: Some(1),
+            },
+            MavenDependencyNode {
+                group: "org.shared".into(),
+                artifact: "common".into(),
+                version: "2.0.0".into(),
+                kind: "jar".into(),
+                classifier: None,
+                scope: "compile".into(),
+                optional: false,
+                status: DependencyStatus::Resolved,
+                requested_version: None,
+                size_bytes: Some(50),
+                parent: Some(0),
+            },
+            MavenDependencyNode {
+                group: "org.shared".into(),
+                artifact: "common".into(),
+                version: "1.0.0".into(),
+                kind: "jar".into(),
+                classifier: None,
+                scope: "compile".into(),
+                optional: false,
+                status: DependencyStatus::OmittedForConflict,
+                requested_version: Some("1.0.0".into()),
+                size_bytes: Some(40),
+                parent: Some(1),
+            },
+        ];
+
+        let mut state_no_size = AnalyzerUiState {
+            view_mode: AnalyzerViewMode::List,
+            show_size: false,
+            ..AnalyzerUiState::default()
+        };
+        let settings_default = Settings::default();
+        let snap_lazy = analyzer::build_snapshot(
+            "t1",
+            "pom.xml",
+            "app",
+            &nodes,
+            true,
+            false,
+            &state_no_size,
+            &settings_default,
+            None,
+            i18n::strings(false),
+        );
+        assert!(snap_lazy.items.iter().all(|i| i.deep_size.is_none()));
+
+        state_no_size.show_size = true;
+        let snap_sized = analyzer::build_snapshot(
+            "t1",
+            "pom.xml",
+            "app",
+            &nodes,
+            true,
+            false,
+            &state_no_size,
+            &settings_default,
+            None,
+            i18n::strings(false),
+        );
+        let lib_a = snap_sized
+            .items
+            .iter()
+            .find(|i| i.artifact_id == "lib-a")
+            .unwrap();
+        assert_eq!(lib_a.direct_size, Some(100));
+        // Deduplicated common (50) + lib-a (100); OmittedForConflict (40) is excluded.
+        assert_eq!(lib_a.deep_size, Some(150));
     }
 }

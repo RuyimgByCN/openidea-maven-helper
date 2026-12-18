@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.3
+- Moved the three quick-action buttons (`quick-run`, `reimport`, `open-terminal`) from `customEditor.toolbar` (which occupied a dedicated row above `pom.xml`) to the editor tab strip's top-right corner (`editor.title`), dynamically scoped to focused `pom.xml` / `pom-*.xml` editors via `plugin.ruyimg.maven-helper.isPom`.
+- Aligned the Dependency Analyzer header and search box layout with JetBrains Maven Helper's original `GuiForm`: top action bar (`Refresh UI`, `Reimport`, conflict status pill, `Open in Tab`, `Ask Agent`, settings) above a clean 3-row mode/search/option grid placing the search input beside `Conflicts` and above `Show GroupId` / `Show Size` / `Hide Test Scope`, with `Expand All` / `Collapse All` aligned beside `All Dependencies as Tree`.
+- Fixed **Reimport** crashing with `timed out after 5s` by wrapping `host::reload_maven()` in a cancellable background task (`host::begin_task`), raising the host call timeout to 60s.
+- Optimized Dependency Analyzer performance: made subtree `deep_size` computation lazy (only when **Show Size** or size sort is active) and replaced the O(N²) algorithm with O(N log N) zero-String-clone bottom-up merging, skipped redundant `pom.xml` disk reads when Maven dependency models are already synced, and bounded/cleaned closed tab tracking entries.
+
 ## 1.1.2
 - Assigned distinct OpenIDEA built-in icons (`run`, `refresh`, `terminal`) to the `quick-run`, `reimport`, and `open-terminal` commands so the three `pom.xml` / `pom-*.xml` custom editor toolbar buttons are visually distinct and adapt automatically to light/dark themes.
 

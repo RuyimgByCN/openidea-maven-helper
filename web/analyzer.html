@@ -9,24 +9,35 @@
   <body>
     <div id="app" class="app">
       <header class="toolbar">
-        <div class="toolbar-row">
-          <div class="radio-group" role="radiogroup" aria-label="View mode">
-            <label class="radio-opt" id="lbl-mode-conflicts">
-              <input type="radio" name="viewMode" value="conflicts" checked />
-              <span id="txt-mode-conflicts">Conflicts</span>
-              <span id="badge-conflict-count" class="count-pill hidden">0</span>
-            </label>
-            <label class="radio-opt" id="lbl-mode-list">
-              <input type="radio" name="viewMode" value="list" />
-              <span id="txt-mode-list">All Dependencies as List</span>
-            </label>
-            <label class="radio-opt" id="lbl-mode-tree">
-              <input type="radio" name="viewMode" value="tree" />
-              <span id="txt-mode-tree">All Dependencies as Tree</span>
-            </label>
+        <div class="toolbar-top">
+          <div class="toolbar-top-left">
+            <button id="btn-refresh" class="btn" type="button">Refresh UI</button>
+            <button id="btn-reimport" class="btn" type="button">Reimport</button>
+            <div id="status-pill" class="status-pill ok">
+              <span id="txt-status">No Conflicts</span>
+            </div>
           </div>
+          <div class="toolbar-top-right">
+            <button id="btn-open-tab" class="btn" type="button">Open in Tab</button>
+            <button id="btn-ask-agent" class="btn" type="button">Ask Agent</button>
+            <button id="btn-settings" class="btn btn-subtle" type="button" title="Settings">⚙</button>
+          </div>
+        </div>
+
+        <div class="controls-grid">
+          <label class="radio-opt" id="lbl-mode-conflicts">
+            <input type="radio" name="viewMode" value="conflicts" checked />
+            <span id="txt-mode-conflicts">Conflicts</span>
+            <span id="badge-conflict-count" class="count-pill hidden">0</span>
+          </label>
 
           <div class="search-combo">
+            <span class="search-icon" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                <circle cx="7" cy="7" r="4.75" stroke="currentColor" stroke-width="1.4" />
+                <path d="M10.7 10.7L14 14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              </svg>
+            </span>
             <input
               id="search-input"
               type="text"
@@ -43,31 +54,35 @@
             <input id="chk-filter" type="checkbox" />
             <span id="txt-filter">Filter</span>
           </label>
-          <label class="check-opt">
+
+          <label class="radio-opt" id="lbl-mode-list">
+            <input type="radio" name="viewMode" value="list" />
+            <span id="txt-mode-list">All Dependencies as List</span>
+          </label>
+
+          <label class="check-opt opt-group-id">
             <input id="chk-group-id" type="checkbox" />
             <span id="txt-group-id">Show GroupId</span>
           </label>
-          <label class="check-opt">
+
+          <label class="check-opt opt-size">
             <input id="chk-size" type="checkbox" />
             <span id="txt-size">Show Size</span>
           </label>
-          <label class="check-opt">
+
+          <label class="check-opt opt-hide-tests">
             <input id="chk-hide-tests" type="checkbox" />
             <span id="txt-hide-tests">Hide Test Scope</span>
           </label>
 
-          <div class="toolbar-actions">
-            <button id="btn-expand-all" class="btn" type="button">Expand All</button>
-            <button id="btn-collapse-all" class="btn" type="button">Collapse All</button>
-            <button id="btn-refresh" class="btn" type="button">Refresh UI</button>
-            <button id="btn-reimport" class="btn" type="button">Reimport</button>
-            <button id="btn-open-tab" class="btn" type="button">Open in Tab</button>
-            <button id="btn-ask-agent" class="btn" type="button">Ask Agent</button>
-            <button id="btn-settings" class="btn btn-subtle" type="button" title="Settings">⚙</button>
-          </div>
+          <label class="radio-opt" id="lbl-mode-tree">
+            <input type="radio" name="viewMode" value="tree" />
+            <span id="txt-mode-tree">All Dependencies as Tree</span>
+          </label>
 
-          <div id="status-pill" class="status-pill ok">
-            <span id="txt-status">No Conflicts</span>
+          <div class="tree-actions">
+            <button id="btn-expand-all" class="btn btn-sm" type="button">Expand All</button>
+            <button id="btn-collapse-all" class="btn btn-sm" type="button">Collapse All</button>
           </div>
         </div>
       </header>
