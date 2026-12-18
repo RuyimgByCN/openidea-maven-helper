@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.6
+- Fixed the three `editor.title` quick actions (**Run Maven Goal**, **Reimport**, **Open Terminal**) disappearing from the `pom.xml` **Text** view after the plugin reloads (e.g. rebuilding a linked plugin): `plugin.ruyimg.maven-helper.isPom` is cleared by the host on reload and was only re-set on an `editor-focused` event, which never arrives while the pom editor is already focused. The last value is now restored on activation, and re-derived from the window's focused editor on every command, event and view call.
+
 ## 1.1.5
 - Fixed **Ask Agent** always falling back to clipboard (*"Agent capability unavailable"*): OpenIDEA rejects `provider = ""` as `unknown agent`. Added an **Ask Agent provider** setting (`agentProvider`, defaulting to `claude` with fallback across `codex`, `gemini`, `opencode`).
 - Improved permission handling when the optional `agents` capability has not been granted yet: copies the prompt to the clipboard, shows a localized instruction, and opens the plugin Permissions dialog via `host::open_permissions()`.

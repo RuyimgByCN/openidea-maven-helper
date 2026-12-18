@@ -1,12 +1,12 @@
 id = "ruyimg.maven-helper"
 name = "Maven Helper"
-version = "1.1.5"
+version = "1.1.6"
 description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
 description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.1.5 — Fixed Ask Agent always falling back to clipboard due to an empty provider ID: added an 'Ask Agent provider' setting (defaulting to 'claude' with fallback to codex/gemini/opencode), automatically opens Maven Helper's Permissions dialog if 'agents' is not granted yet, and surfaces the exact error detail on other failures."
+change-notes = "1.1.6 — Fixed the three editor tab-bar quick actions (Run Maven Goal, Reimport, Open Terminal) disappearing from the pom.xml Text view after the plugin reloads (e.g. a linked-plugin rebuild): the isPom scope is now restored on activation and re-derived from the focused editor on every command/event/view call."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
 engines.openidea = "^1.24"

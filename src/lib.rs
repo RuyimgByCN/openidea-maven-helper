@@ -63,11 +63,35 @@ pub struct MavenHelperPlugin {
     cached_projects: HashMap<String, Vec<MavenProjectInfo>>,
     pending_quick_run: HashMap<String, PendingQuickRun>,
     transient_view_states: HashMap<String, Value>,
+    /// Last `isPom` context value published; mirrored to storage so a reload (which drops the
+    /// host's context keys) restores the editor-title buttons without waiting for a focus change.
+    is_pom: Option<bool>,
 }
+
+/// Storage key of the last `isPom` value.
+const STORAGE_IS_POM: &str = "is_pom_editor";
 
 impl MavenHelperPlugin {
     fn refresh_settings(&mut self) {
         self.settings = Settings::load();
+    }
+
+    /// Publishes `plugin.ruyimg.maven-helper.isPom` (drives the editor.title quick actions).
+    fn set_is_pom(&mut self, is_pom: bool) {
+        if self.is_pom == Some(is_pom) {
+            return;
+        }
+        self.is_pom = Some(is_pom);
+        let _ = host::set_context("isPom", is_pom);
+        let _ = host::storage::set(STORAGE_IS_POM, if is_pom { "1" } else { "0" });
+    }
+
+    /// Re-derives `isPom` from the window's focused editor, for calls that carry one (a reload
+    /// clears the key and no focus event follows when the pom editor is already focused).
+    fn sync_is_pom(&mut self, ctx: &Invocation) {
+        if let Some(editor) = ctx.editor() {
+            self.set_is_pom(is_pom_file_path(&editor.path()));
+        }
     }
 
     fn is_zh(&self) -> bool {
@@ -1299,6 +1323,9 @@ impl Plugin for MavenHelperPlugin {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         self.refresh_settings();
         self.ui_state = AnalyzerUiState::load();
+        if host::storage::get(STORAGE_IS_POM).ok().flatten().as_deref() == Some("1") {
+            self.set_is_pom(true);
+        }
         let _ = host::subscribe(EventKind::FileOpened);
         let _ = host::subscribe(EventKind::EditorFocused);
         let _ = host::subscribe(EventKind::FileSaved);
@@ -1310,6 +1337,7 @@ impl Plugin for MavenHelperPlugin {
     }
 
     fn run_command(&mut self, id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
+        self.sync_is_pom(ctx);
         match id {
             "quick-run" => {
                 self.capture_quick_run_context(VIEW_QUICK_RUN, false, ctx);
@@ -1380,14 +1408,15 @@ impl Plugin for MavenHelperPlugin {
     }
 
     fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        self.sync_is_pom(ctx);
         let mut refresh_analyzers = false;
         for ev in events {
             match ev {
                 Event::EditorFocused(path) => {
-                    let _ = host::set_context("isPom", path.as_deref().is_some_and(is_pom_file_path));
+                    self.set_is_pom(path.as_deref().is_some_and(is_pom_file_path));
                 }
                 Event::FileOpened(path) if is_pom_file_path(path) => {
-                    let _ = host::set_context("isPom", true);
+                    self.set_is_pom(true);
                 }
                 Event::FileSaved(path) if is_pom_file_path(path) => {
                     let root = ctx.project().and_then(|p| p.root().ok());
@@ -1420,7 +1449,7 @@ impl Plugin for MavenHelperPlugin {
                     if host::projects().is_ok_and(|ps| ps.is_empty()) {
                         self.tabs.clear();
                         self.open_web_tabs.clear();
-                        let _ = host::set_context("isPom", false);
+                        self.set_is_pom(false);
                     }
                 }
                 _ => {}
@@ -1434,6 +1463,7 @@ impl Plugin for MavenHelperPlugin {
 
 impl Views for MavenHelperPlugin {
     fn render(&mut self, view: &str, _viewport: Option<Viewport>, ctx: &Invocation) -> Result<View, Error> {
+        self.sync_is_pom(ctx);
         let label = match view {
             VIEW_ANALYZER | VIEW_ANALYZER_TAB => {
                 let pom = self.resolve_pom_for_command(ctx).unwrap_or_else(|| "pom.xml".into());
@@ -1447,6 +1477,7 @@ impl Views for MavenHelperPlugin {
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        self.sync_is_pom(ctx);
         if view == VIEW_ANALYZER_TAB {
             if let Some(closed_key) = event.tab_closed() {
                 self.open_web_tabs.remove(&closed_key);
@@ -2856,6 +2887,31 @@ class AppTest {
 
         host.set_project_root(None);
         plugin.handle_events(&[Event::ProjectClosed("/repo".into())], &inv);
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(false)));
+    }
+
+    #[test]
+    fn pom_context_syncs_from_focused_editor_and_survives_reload() {
+        let host = MockHost::install();
+        host.open_editor("/repo/pom.xml", "xml", "<project/>", &[]);
+        let mut plugin = MavenHelperPlugin::default();
+        plugin.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        let inv = host.invocation();
+
+        // No focus event: the window's focused editor puts the key in place on any invocation.
+        plugin.run_command("open-settings", &inv, None).unwrap();
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(true)));
+
+        // A reload drops the host's context keys; activating restores the last value.
+        openidea_plugin::host::remove_context("isPom");
+        assert!(host.context_keys().get("isPom").is_none());
+        let mut reloaded = MavenHelperPlugin::default();
+        reloaded.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(true)));
+
+        // A non-pom focused editor turns it off.
+        host.open_editor("/repo/src/App.java", "java", "class App {}", &[]);
+        reloaded.run_command("open-settings", &inv, None).unwrap();
         assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(false)));
     }
 
