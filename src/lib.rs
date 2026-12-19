@@ -63,8 +63,7 @@ pub struct MavenHelperPlugin {
     cached_projects: HashMap<String, Vec<MavenProjectInfo>>,
     pending_quick_run: HashMap<String, PendingQuickRun>,
     transient_view_states: HashMap<String, Value>,
-    /// Last `isPom` context value published; mirrored to storage so a reload (which drops the
-    /// host's context keys) restores the editor-title buttons without waiting for a focus change.
+    /// Last `isPom` value written to storage, so a value already stored isn't rewritten.
     is_pom: Option<bool>,
 }
 
@@ -77,13 +76,14 @@ impl MavenHelperPlugin {
     }
 
     /// Publishes `plugin.ruyimg.maven-helper.isPom` (drives the editor.title quick actions).
+    /// Always publishes: the host scopes the key to the invoking window (global from `activate`),
+    /// so one window's value says nothing about another's; the host skips an unchanged write.
     fn set_is_pom(&mut self, is_pom: bool) {
-        if self.is_pom == Some(is_pom) {
-            return;
-        }
-        self.is_pom = Some(is_pom);
         let _ = host::set_context("isPom", is_pom);
-        let _ = host::storage::set(STORAGE_IS_POM, if is_pom { "1" } else { "0" });
+        if self.is_pom != Some(is_pom) {
+            self.is_pom = Some(is_pom);
+            let _ = host::storage::set(STORAGE_IS_POM, if is_pom { "1" } else { "0" });
+        }
     }
 
     /// Re-derives `isPom` from the window's focused editor, for calls that carry one (a reload
@@ -2907,6 +2907,11 @@ class AppTest {
         assert!(host.context_keys().get("isPom").is_none());
         let mut reloaded = MavenHelperPlugin::default();
         reloaded.activate(&host.context("ruyimg.maven-helper")).unwrap();
+        assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(true)));
+
+        // Publishing isn't deduped locally: a window's key can be out of step with the last value.
+        openidea_plugin::host::remove_context("isPom");
+        reloaded.run_command("open-settings", &inv, None).unwrap();
         assert_eq!(host.context_keys().get("isPom"), Some(&openidea_plugin::ContextValue::Flag(true)));
 
         // A non-pom focused editor turns it off.
