@@ -1,8 +1,20 @@
-use openidea_plugin::host;
+use openidea_plugin::{Appearance, host};
 use serde::{Deserialize, Serialize};
 
 const STORAGE_UI_STATE: &str = "analyzer_ui_state";
 const STORAGE_CUSTOM_GOALS: &str = "custom_goals_override";
+
+pub const DARK_CONFLICT_COLOR: &str = "#E5534B";
+pub const DARK_SEARCH_BG_COLOR: &str = "#3B5B2A";
+pub const LIGHT_CONFLICT_COLOR: &str = "#CF222E";
+pub const LIGHT_SEARCH_BG_COLOR: &str = "#D4EDBC";
+
+pub fn default_colors_for_appearance(appearance: Appearance) -> (&'static str, &'static str) {
+    match appearance {
+        Appearance::Light => (LIGHT_CONFLICT_COLOR, LIGHT_SEARCH_BG_COLOR),
+        Appearance::Dark => (DARK_CONFLICT_COLOR, DARK_SEARCH_BG_COLOR),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,7 +132,8 @@ impl AnalyzerUiState {
         if q.is_empty() {
             return;
         }
-        self.search_history.retain(|item| !item.eq_ignore_ascii_case(q));
+        self.search_history
+            .retain(|item| !item.eq_ignore_ascii_case(q));
         self.search_history.insert(0, q.to_owned());
         self.search_history.truncate(20);
     }
@@ -151,8 +164,8 @@ impl Default for Settings {
             enable_delete_key: true,
             list_sort_mode: ListSortMode::ArtifactId,
             agent_provider: "claude".into(),
-            conflict_color: "#E5534B".into(),
-            search_background_color: "#3B5B2A".into(),
+            conflict_color: DARK_CONFLICT_COLOR.into(),
+            search_background_color: DARK_SEARCH_BG_COLOR.into(),
             goals: default_goals(),
             plugin_aware_goals: default_plugin_aware_goals(),
             aliases: Vec::new(),
@@ -163,7 +176,10 @@ impl Default for Settings {
 pub fn default_goals() -> Vec<GoalEntry> {
     [
         ("clean install", "clean install"),
-        ("clean install -Dmaven.test.skip=true", "clean install (skip tests)"),
+        (
+            "clean install -Dmaven.test.skip=true",
+            "clean install (skip tests)",
+        ),
         ("clean compile", "clean compile"),
         ("clean test", "clean test"),
         ("clean package", "clean package"),
@@ -177,7 +193,10 @@ pub fn default_goals() -> Vec<GoalEntry> {
         ("dependency:tree", "dependency:tree"),
     ]
     .into_iter()
-    .map(|(cmd, name)| GoalEntry { command_line: cmd.into(), name: name.into() })
+    .map(|(cmd, name)| GoalEntry {
+        command_line: cmd.into(),
+        name: name.into(),
+    })
     .collect()
 }
 
@@ -189,7 +208,10 @@ pub fn default_plugin_aware_goals() -> Vec<GoalEntry> {
         ("exec:java", "exec:java"),
     ]
     .into_iter()
-    .map(|(cmd, name)| GoalEntry { command_line: cmd.into(), name: name.into() })
+    .map(|(cmd, name)| GoalEntry {
+        command_line: cmd.into(),
+        name: name.into(),
+    })
     .collect()
 }
 
@@ -205,12 +227,20 @@ struct StoredGoals {
 }
 
 pub fn normalize_terminal_command(raw: &str) -> &'static str {
-    if raw.trim().eq_ignore_ascii_case("mvnd") { "mvnd" } else { "mvn" }
+    if raw.trim().eq_ignore_ascii_case("mvnd") {
+        "mvnd"
+    } else {
+        "mvn"
+    }
 }
 
 impl Settings {
     pub fn load() -> Self {
         let mut s = Self::default();
+        let (default_conflict, default_search_bg) =
+            default_colors_for_appearance(host::appearance());
+        s.conflict_color = default_conflict.into();
+        s.search_background_color = default_search_bg.into();
         if let Some(v) = host::setting_string("language") {
             s.language = v;
         }

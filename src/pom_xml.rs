@@ -13,7 +13,10 @@ pub struct XmlNode {
 
 impl XmlNode {
     pub fn text<'a>(&self, src: &'a str) -> &'a str {
-        if self.children.is_empty() && self.inner_start <= self.inner_end && self.inner_end <= src.len() {
+        if self.children.is_empty()
+            && self.inner_start <= self.inner_end
+            && self.inner_end <= src.len()
+        {
             src[self.inner_start..self.inner_end].trim()
         } else {
             ""
@@ -121,7 +124,10 @@ pub fn parse_xml(src: &str) -> Vec<XmlNode> {
         } else if !inside.is_empty() {
             let self_closing = inside.ends_with('/');
             let name_part = inside.trim_end_matches('/').trim();
-            let name = name_part.split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("");
+            let name = name_part
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .next()
+                .unwrap_or("");
             if !name.is_empty() {
                 let node = XmlNode {
                     name: name.to_owned(),
@@ -179,8 +185,14 @@ fn find_tag_close(src: &str, from: usize) -> Option<usize> {
 
 pub fn collect_properties(project: &XmlNode, src: &str) -> HashMap<String, String> {
     let mut props = HashMap::new();
-    let parent_group = project.child("parent").and_then(|p| p.child_text("groupId", src)).unwrap_or("");
-    let parent_version = project.child("parent").and_then(|p| p.child_text("version", src)).unwrap_or("");
+    let parent_group = project
+        .child("parent")
+        .and_then(|p| p.child_text("groupId", src))
+        .unwrap_or("");
+    let parent_version = project
+        .child("parent")
+        .and_then(|p| p.child_text("version", src))
+        .unwrap_or("");
     if !parent_group.is_empty() {
         props.insert("parent.groupId".into(), parent_group.into());
         props.insert("project.parent.groupId".into(), parent_group.into());
@@ -327,15 +339,36 @@ pub fn merge_test_plugin_configs(configs: &[TestPluginConfig]) -> TestPluginConf
 }
 
 fn find_project_node<'a>(roots: &'a [XmlNode]) -> Option<&'a XmlNode> {
-    roots.iter().find(|n| local_name(&n.name) == "project").or_else(|| roots.first())
+    roots
+        .iter()
+        .find(|n| local_name(&n.name) == "project")
+        .or_else(|| roots.first())
 }
 
-fn resolve_dep_coords(dep: &XmlNode, src: &str, props: &HashMap<String, String>) -> (String, String, String, String, bool) {
-    let g = dep.child_text("groupId", src).map(|s| resolve_props(s, props)).unwrap_or_default();
-    let a = dep.child_text("artifactId", src).map(|s| resolve_props(s, props)).unwrap_or_default();
-    let v = dep.child_text("version", src).map(|s| resolve_props(s, props)).unwrap_or_default();
-    let s = dep.child_text("scope", src).map(|s| resolve_props(s, props)).unwrap_or_else(|| "compile".into());
-    let opt = dep.child_text("optional", src).is_some_and(|x| x.eq_ignore_ascii_case("true"));
+fn resolve_dep_coords(
+    dep: &XmlNode,
+    src: &str,
+    props: &HashMap<String, String>,
+) -> (String, String, String, String, bool) {
+    let g = dep
+        .child_text("groupId", src)
+        .map(|s| resolve_props(s, props))
+        .unwrap_or_default();
+    let a = dep
+        .child_text("artifactId", src)
+        .map(|s| resolve_props(s, props))
+        .unwrap_or_default();
+    let v = dep
+        .child_text("version", src)
+        .map(|s| resolve_props(s, props))
+        .unwrap_or_default();
+    let s = dep
+        .child_text("scope", src)
+        .map(|s| resolve_props(s, props))
+        .unwrap_or_else(|| "compile".into());
+    let opt = dep
+        .child_text("optional", src)
+        .is_some_and(|x| x.eq_ignore_ascii_case("true"));
     (g, a, v, s, opt)
 }
 
@@ -400,7 +433,10 @@ pub fn find_dependency_location(src: &str, group_id: &str, artifact_id: &str) ->
     let project = find_project_node(&roots)?;
     let props = collect_properties(project, src);
     let dep = find_dep_node(project, src, &props, group_id, artifact_id, true)?;
-    let anchor = dep.child("artifactId").map(|n| n.open_start).unwrap_or(dep.open_start);
+    let anchor = dep
+        .child("artifactId")
+        .map(|n| n.open_start)
+        .unwrap_or(dep.open_start);
     Some(byte_offset_to_position(src, anchor))
 }
 
@@ -444,10 +480,13 @@ pub fn build_exclude_edit(
     exclude_artifact: &str,
 ) -> Result<Option<(Range, String)>, String> {
     let roots = parse_xml(src);
-    let project = find_project_node(&roots).ok_or_else(|| "Could not find <project> element in pom.xml".to_owned())?;
+    let project = find_project_node(&roots)
+        .ok_or_else(|| "Could not find <project> element in pom.xml".to_owned())?;
     let props = collect_properties(project, src);
-    let dep = find_dep_node(project, src, &props, root_group, root_artifact, true)
-        .ok_or_else(|| format!("Dependency {root_group}:{root_artifact} was not found in pom.xml"))?;
+    let dep =
+        find_dep_node(project, src, &props, root_group, root_artifact, true).ok_or_else(|| {
+            format!("Dependency {root_group}:{root_artifact} was not found in pom.xml")
+        })?;
 
     let dep_ind = line_indent_at(src, dep.open_start);
     let child_ind = detect_child_indent(dep, src);
@@ -456,8 +495,14 @@ pub fn build_exclude_edit(
     if let Some(exclusions) = dep.child("exclusions") {
         for ex in &exclusions.children {
             if local_name(&ex.name) == "exclusion" {
-                let g = ex.child_text("groupId", src).map(|s| resolve_props(s, &props)).unwrap_or_default();
-                let a = ex.child_text("artifactId", src).map(|s| resolve_props(s, &props)).unwrap_or_default();
+                let g = ex
+                    .child_text("groupId", src)
+                    .map(|s| resolve_props(s, &props))
+                    .unwrap_or_default();
+                let a = ex
+                    .child_text("artifactId", src)
+                    .map(|s| resolve_props(s, &props))
+                    .unwrap_or_default();
                 if (g == exclude_group || g == "*") && (a == exclude_artifact || a == "*") {
                     return Ok(None);
                 }
@@ -468,7 +513,9 @@ pub fn build_exclude_edit(
         let leaf_ind = format!("{entry_ind}{unit}");
         let insert_at = exclusions.inner_end;
         let line_start = src[..insert_at].rfind('\n').map(|i| i + 1).unwrap_or(0);
-        let at_line_start = src[line_start..insert_at].chars().all(|c| c == ' ' || c == '\t');
+        let at_line_start = src[line_start..insert_at]
+            .chars()
+            .all(|c| c == ' ' || c == '\t');
         let snippet = format!(
             "<exclusion>\n{leaf_ind}<groupId>{exclude_group}</groupId>\n{leaf_ind}<artifactId>{exclude_artifact}</artifactId>\n{entry_ind}</exclusion>"
         );
@@ -483,7 +530,9 @@ pub fn build_exclude_edit(
 
     let insert_at = dep.inner_end;
     let line_start = src[..insert_at].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let at_line_start = src[line_start..insert_at].chars().all(|c| c == ' ' || c == '\t');
+    let at_line_start = src[line_start..insert_at]
+        .chars()
+        .all(|c| c == ' ' || c == '\t');
     let entry_ind = format!("{child_ind}{unit}");
     let leaf_ind = format!("{entry_ind}{unit}");
     let block = format!(
@@ -505,7 +554,8 @@ pub fn build_remove_dependency_edit(
     artifact_id: &str,
 ) -> Result<Option<(Range, String)>, String> {
     let roots = parse_xml(src);
-    let project = find_project_node(&roots).ok_or_else(|| "Could not find <project> element in pom.xml".to_owned())?;
+    let project = find_project_node(&roots)
+        .ok_or_else(|| "Could not find <project> element in pom.xml".to_owned())?;
     let props = collect_properties(project, src);
     let Some(dep) = find_dep_node(project, src, &props, group_id, artifact_id, false) else {
         return Ok(None);
@@ -513,14 +563,20 @@ pub fn build_remove_dependency_edit(
 
     let mut start = dep.open_start;
     let line_start = src[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    if src[line_start..start].chars().all(|c| c == ' ' || c == '\t') {
+    if src[line_start..start]
+        .chars()
+        .all(|c| c == ' ' || c == '\t')
+    {
         start = line_start;
     }
 
     let mut end = dep.close_end;
     let after = &src[end..];
     if let Some(nl) = after.find('\n') {
-        if after[..nl].chars().all(|c| c == ' ' || c == '\t' || c == '\r') {
+        if after[..nl]
+            .chars()
+            .all(|c| c == ' ' || c == '\t' || c == '\r')
+        {
             end += nl + 1;
         }
     } else if after.chars().all(|c| c.is_whitespace()) {
@@ -539,10 +595,16 @@ pub fn inspect_surefire_failsafe(src: &str) -> TestPluginConfig {
         return cfg;
     };
     let props = collect_properties(project, src);
-    if props.get("skipTests").is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+    if props
+        .get("skipTests")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    {
         cfg.skip_tests = true;
     }
-    if props.get("maven.test.skip").is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+    if props
+        .get("maven.test.skip")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    {
         cfg.maven_test_skip = true;
     }
 
@@ -567,10 +629,16 @@ pub fn inspect_surefire_failsafe(src: &str) -> TestPluginConfig {
             if aid == "maven-surefire-plugin" {
                 cfg.has_surefire = true;
                 if let Some(conf) = p.child("configuration") {
-                    if conf.child_text("skipTests", src).is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+                    if conf
+                        .child_text("skipTests", src)
+                        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+                    {
                         cfg.skip_tests = true;
                     }
-                    if conf.child_text("skip", src).is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+                    if conf
+                        .child_text("skip", src)
+                        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+                    {
                         cfg.skip_tests = true;
                     }
                     if let Some(excludes) = conf.child("excludes") {
@@ -598,14 +666,20 @@ pub fn parse_static_dependencies(src: &str) -> Vec<MavenDependencyNode> {
     };
     let props = collect_properties(project, src);
     let root_group = props.get("project.groupId").cloned().unwrap_or_default();
-    let root_artifact = props.get("project.artifactId").cloned().unwrap_or_else(|| "pom.xml".into());
+    let root_artifact = props
+        .get("project.artifactId")
+        .cloned()
+        .unwrap_or_else(|| "pom.xml".into());
     let root_version = props.get("project.version").cloned().unwrap_or_default();
 
     let mut out = vec![MavenDependencyNode {
         group: root_group,
         artifact: root_artifact,
         version: root_version,
-        kind: project.child_text("packaging", src).unwrap_or("jar").to_owned(),
+        kind: project
+            .child_text("packaging", src)
+            .unwrap_or("jar")
+            .to_owned(),
         classifier: None,
         scope: String::new(),
         optional: false,

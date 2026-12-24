@@ -1,15 +1,15 @@
 id = "ruyimg.maven-helper"
 name = "Maven Helper"
-version = "1.1.6"
+version = "1.2.0"
 description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
 description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.1.6 — Fixed the three editor tab-bar quick actions (Run Maven Goal, Reimport, Open Terminal) disappearing from the pom.xml Text view after the plugin reloads (e.g. a linked-plugin rebuild): the isPom scope is now restored on activation and re-derived from the focused editor on every command/event/view call."
+change-notes = "1.2.0 — Upgraded to OpenIDEA API 1.26: theme-aware default conflict & search highlight colors (appearance), detached Maven Reimport task with task-cancelled & call_budget guards, problems-changed-paths incremental POM refresh, plus dependency analyzer and goal improvements."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
-engines.openidea = "^1.24"
+engines.openidea = "^1.26"
 wasm = "dist/plugin.wasm"
 icon = "icons/maven_helper.svg"
 icon-dark = "icons/maven_helper_dark.svg"
@@ -24,6 +24,7 @@ activation = [
   "on-event:file-saved",
   "on-event:build-synced",
   "on-event:settings-changed",
+  "on-event:problems-changed-paths",
 ]
 
 [capabilities]

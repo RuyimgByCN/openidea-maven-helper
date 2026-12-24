@@ -40,7 +40,11 @@ fn dir_matches_or_parent(dir_rel: &str, file_rel: &str) -> Option<usize> {
         // while staying distinguishable from non-matches).
         return Some(1);
     }
-    if file_rel == dir_rel || file_rel.strip_prefix(dir_rel).is_some_and(|rest| rest.starts_with('/')) {
+    if file_rel == dir_rel
+        || file_rel
+            .strip_prefix(dir_rel)
+            .is_some_and(|rest| rest.starts_with('/'))
+    {
         Some(dir_rel.len() + 2)
     } else {
         None
@@ -53,7 +57,10 @@ fn pick_best_for_path<'a>(
     project_root: Option<&str>,
 ) -> Option<&'a MavenProjectInfo> {
     let p_rel = to_project_rel(path, project_root);
-    if let Some(exact) = projects.iter().find(|m| to_project_rel(&m.pom, project_root) == p_rel) {
+    if let Some(exact) = projects
+        .iter()
+        .find(|m| to_project_rel(&m.pom, project_root) == p_rel)
+    {
         return Some(exact);
     }
     projects

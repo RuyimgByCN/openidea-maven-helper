@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+- Upgraded to OpenIDEA API `^1.26` (`openidea-plugin` SDK).
+- Added theme-aware default conflict and search highlight colors using `appearance`.
+- Switched Maven **Reimport** to a detached background task with `task-cancelled` and `call_budget` guards.
+- Adopted `problems-changed-paths` for incremental POM refresh in Dependency Analyzer.
+- Additional Dependency Analyzer and Maven goal improvements.
+
 ## 1.1.6
 - Fixed the three `editor.title` quick actions (**Run Maven Goal**, **Reimport**, **Open Terminal**) disappearing from the `pom.xml` **Text** view after the plugin reloads (e.g. rebuilding a linked plugin): `plugin.ruyimg.maven-helper.isPom` is cleared by the host on reload and was only re-set on an `editor-focused` event, which never arrives while the pom editor is already focused. The last value is now restored on activation, and re-derived from the window's focused editor on every command, event and view call.
 

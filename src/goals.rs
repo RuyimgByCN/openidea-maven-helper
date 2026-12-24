@@ -56,7 +56,9 @@ pub fn extract_test_target(path: &str, text: &str, caret_line: u32) -> Option<Te
     let lines: Vec<&str> = text.lines().collect();
     for line in &lines {
         let trimmed = line.trim();
-        if package_name.is_none() && let Some(rest) = trimmed.strip_prefix("package ") {
+        if package_name.is_none()
+            && let Some(rest) = trimmed.strip_prefix("package ")
+        {
             let pkg = rest.trim_end_matches(';').trim();
             if !pkg.is_empty() {
                 package_name = Some(pkg.to_owned());
@@ -93,7 +95,10 @@ fn parse_class_decl(trimmed: &str) -> Option<String> {
         if tokens[i] == "class"
             && let Some(next) = tokens.get(i + 1)
         {
-            let name: String = next.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+            let name: String = next
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
             if !name.is_empty() {
                 return Some(name);
             }
@@ -140,7 +145,11 @@ fn detect_test_method(lines: &[&str], caret_line: usize, ext: &str) -> Option<St
 }
 
 fn parse_method_signature(trimmed: &str, ext: &str) -> Option<String> {
-    if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') || trimmed.starts_with('@') {
+    if trimmed.starts_with("//")
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with('*')
+        || trimmed.starts_with('@')
+    {
         return None;
     }
     if ext == "kt" {
@@ -149,7 +158,12 @@ fn parse_method_signature(trimmed: &str, ext: &str) -> Option<String> {
             let name = if let Some(inner) = after.strip_prefix('`') {
                 inner.split('`').next().map(str::to_owned)
             } else {
-                Some(after.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect())
+                Some(
+                    after
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect(),
+                )
             }?;
             if !name.is_empty() && after.contains('(') {
                 return Some(name);
@@ -160,7 +174,11 @@ fn parse_method_signature(trimmed: &str, ext: &str) -> Option<String> {
     // Java: e.g. `@Test void myTest()` or `public void testFoo() throws Exception {`
     let paren = trimmed.find('(')?;
     let before = trimmed[..paren].trim();
-    if before.contains('=') || before.starts_with("if") || before.starts_with("for") || before.starts_with("while") {
+    if before.contains('=')
+        || before.starts_with("if")
+        || before.starts_with("for")
+        || before.starts_with("while")
+    {
         return None;
     }
     let tokens: Vec<&str> = before.split_whitespace().collect();
@@ -168,8 +186,16 @@ fn parse_method_signature(trimmed: &str, ext: &str) -> Option<String> {
         return None;
     }
     let last = *tokens.last()?;
-    let ident: String = last.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-    if ident.is_empty() || matches!(ident.as_str(), "new" | "return" | "throw" | "class" | "if" | "for" | "switch") {
+    let ident: String = last
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    if ident.is_empty()
+        || matches!(
+            ident.as_str(),
+            "new" | "return" | "throw" | "class" | "if" | "for" | "switch"
+        )
+    {
         None
     } else {
         Some(ident)
@@ -202,8 +228,14 @@ pub fn expand_command_line(raw: &str, aliases: &[AliasEntry], ctx: &MacroContext
 
     let class_name = ctx.test.map(|t| t.class_name.as_str()).unwrap_or("");
     let full_class = ctx.test.map(|t| t.full_class_name.as_str()).unwrap_or("");
-    let class_method = ctx.test.map(TestTarget::class_with_method).unwrap_or_default();
-    let full_class_method = ctx.test.map(TestTarget::full_class_with_method).unwrap_or_default();
+    let class_method = ctx
+        .test
+        .map(TestTarget::class_with_method)
+        .unwrap_or_default();
+    let full_class_method = ctx
+        .test
+        .map(TestTarget::full_class_with_method)
+        .unwrap_or_default();
 
     out.replace("$moduleName$", ctx.module_name)
         .replace("$modules$", ctx.modules_list)
@@ -288,12 +320,17 @@ pub fn matching_plugin_goals(
             (!p.prefix.is_empty() && p.prefix.eq_ignore_ascii_case(target_plugin))
                 || p.artifact_id.eq_ignore_ascii_case(target_plugin)
                 || format!("{}:{}", p.group_id, p.artifact_id).eq_ignore_ascii_case(target_plugin)
-                || (p.artifact_id.starts_with(target_plugin) && p.artifact_id.ends_with("-maven-plugin"))
+                || (p.artifact_id.starts_with(target_plugin)
+                    && p.artifact_id.ends_with("-maven-plugin"))
         }) {
             out.push(PluginGoalView {
                 command_line: entry.command_line.clone(),
                 name: entry.display_label().to_owned(),
-                matched_plugin: if !p.prefix.is_empty() { p.prefix.clone() } else { p.artifact_id.clone() },
+                matched_plugin: if !p.prefix.is_empty() {
+                    p.prefix.clone()
+                } else {
+                    p.artifact_id.clone()
+                },
             });
         }
     }
@@ -306,7 +343,11 @@ pub fn build_test_file_goals(
     target: &TestTarget,
     include_method: bool,
 ) -> Vec<String> {
-    let selector = if include_method { target.full_class_with_method() } else { target.full_class_name.clone() };
+    let selector = if include_method {
+        target.full_class_with_method()
+    } else {
+        target.full_class_name.clone()
+    };
     let mut goals = vec!["test-compile".to_owned()];
 
     if target.is_integration_test || pom_cfg.has_failsafe && !pom_cfg.has_surefire {

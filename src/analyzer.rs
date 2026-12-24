@@ -1,9 +1,15 @@
 use crate::i18n::UiStrings;
-use crate::pom_xml::{parse_static_dependencies};
+use crate::pom_xml::parse_static_dependencies;
 use crate::settings::{AnalyzerUiState, AnalyzerViewMode, ListSortMode, Settings};
-use openidea_plugin::{DependencyStatus, MavenDependencyNode};
+use openidea_plugin::{CallBudget, DependencyStatus, MavenDependencyNode};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+pub const MIN_DEEP_SIZE_BUDGET_MS: u32 = 250;
+
+pub fn has_call_budget(budget: CallBudget, min_ms: u32) -> bool {
+    budget.interrupt_ms >= min_ms && budget.answer_ms.is_none_or(|ms| ms >= min_ms)
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,7 +110,13 @@ fn ga_key(group: &str, artifact: &str) -> String {
     format!("{group}:{artifact}")
 }
 
-fn matches_query(group: &str, artifact: &str, version: &str, req: Option<&str>, query: &str) -> bool {
+fn matches_query(
+    group: &str,
+    artifact: &str,
+    version: &str,
+    req: Option<&str>,
+    query: &str,
+) -> bool {
     let q = query.trim();
     if q.is_empty() {
         return false;
@@ -114,10 +126,16 @@ fn matches_query(group: &str, artifact: &str, version: &str, req: Option<&str>, 
         || artifact.to_ascii_lowercase().contains(&ql)
         || version.to_ascii_lowercase().contains(&ql)
         || req.is_some_and(|r| r.to_ascii_lowercase().contains(&ql))
-        || format!("{group}:{artifact}").to_ascii_lowercase().contains(&ql)
+        || format!("{group}:{artifact}")
+            .to_ascii_lowercase()
+            .contains(&ql)
 }
 
-pub fn prepare_nodes(synced_nodes: &[MavenDependencyNode], pom_xml: Option<&str>, synced: bool) -> (Vec<MavenDependencyNode>, bool) {
+pub fn prepare_nodes(
+    synced_nodes: &[MavenDependencyNode],
+    pom_xml: Option<&str>,
+    synced: bool,
+) -> (Vec<MavenDependencyNode>, bool) {
     if !synced_nodes.is_empty() {
         (synced_nodes.to_vec(), synced)
     } else if let Some(xml) = pom_xml {
@@ -138,6 +156,35 @@ pub fn build_snapshot(
     settings: &Settings,
     selected_key: Option<&str>,
     strings: UiStrings,
+) -> AnalyzerSnapshot {
+    build_snapshot_with_budget(
+        tab_id,
+        pom_path,
+        project_name,
+        raw_nodes,
+        synced,
+        stale,
+        state,
+        settings,
+        selected_key,
+        strings,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_snapshot_with_budget(
+    tab_id: &str,
+    pom_path: &str,
+    project_name: &str,
+    raw_nodes: &[MavenDependencyNode],
+    synced: bool,
+    stale: bool,
+    state: &AnalyzerUiState,
+    settings: &Settings,
+    selected_key: Option<&str>,
+    strings: UiStrings,
+    budget: Option<CallBudget>,
 ) -> AnalyzerSnapshot {
     // 1. Visibility filter (Hide Test Scope drops `test` nodes & their subtrees, keeping root parent == None)
     let mut visible = vec![false; raw_nodes.len()];
@@ -184,8 +231,12 @@ pub fn build_snapshot(
         max_deep_size: Option<u64>,
     }
 
-    // Compute subtree unique deep sizes only when Show Size is checked or sorting by size.
-    let need_deep_sizes = state.show_size || settings.list_sort_mode == ListSortMode::Size;
+    // Compute subtree unique deep sizes only when Show Size is checked or sorting by size,
+    // and only when the remaining call budget allows the DFS.
+    let budget_allows_deep_sizes =
+        budget.is_none_or(|b| has_call_budget(b, MIN_DEEP_SIZE_BUDGET_MS));
+    let need_deep_sizes = budget_allows_deep_sizes
+        && (state.show_size || settings.list_sort_mode == ListSortMode::Size);
     let deep_sizes = if need_deep_sizes {
         compute_deep_sizes(raw_nodes, &children_map, &visible)
     } else {
@@ -202,7 +253,12 @@ pub fn build_snapshot(
             first_node_idx: idx,
             ..Default::default()
         });
-        if entry.winning_version.is_empty() || matches!(n.status, DependencyStatus::Resolved | DependencyStatus::VersionManaged) {
+        if entry.winning_version.is_empty()
+            || matches!(
+                n.status,
+                DependencyStatus::Resolved | DependencyStatus::VersionManaged
+            )
+        {
             if !n.version.is_empty() {
                 entry.winning_version = n.version.clone();
             }
@@ -221,7 +277,9 @@ pub fn build_snapshot(
         if let Some(dr_idx) = direct_root_idx[idx] {
             let dr = &raw_nodes[dr_idx];
             if dr.group != n.group || dr.artifact != n.artifact {
-                entry.direct_parents.insert((dr.group.clone(), dr.artifact.clone()));
+                entry
+                    .direct_parents
+                    .insert((dr.group.clone(), dr.artifact.clone()));
             }
         }
         if let Some(sz) = n.size_bytes {
@@ -238,47 +296,72 @@ pub fn build_snapshot(
         .map(|(k, _)| k.clone())
         .collect();
 
-    let total_visible_deps = visible.iter().enumerate().filter(|(i, v)| **v && raw_nodes[*i].parent.is_some()).count();
+    let total_visible_deps = visible
+        .iter()
+        .enumerate()
+        .filter(|(i, v)| **v && raw_nodes[*i].parent.is_some())
+        .count();
 
-    let make_dto = |idx: usize, key_id: String, children: Vec<AnalyzerNodeDto>| -> AnalyzerNodeDto {
-        let n = &raw_nodes[idx];
-        let ga = ga_key(&n.group, &n.artifact);
-        let meta = meta_map.get(&ga);
-        let is_conflict = conflict_keys.contains(&ga);
-        let winning = meta.map(|m| m.winning_version.clone()).filter(|w| !w.is_empty()).unwrap_or_else(|| n.version.clone());
-        let conflicting: Vec<String> = meta
-            .map(|m| m.versions.iter().filter(|v| *v != &winning).cloned().collect())
-            .unwrap_or_default();
-        let direct_size = n.size_bytes.or_else(|| meta.and_then(|m| m.max_direct_size));
-        let deep_size = deep_sizes[idx].or_else(|| meta.and_then(|m| m.max_deep_size));
-        let dr = direct_root_idx[idx].map(|ri| (&raw_nodes[ri].group, &raw_nodes[ri].artifact));
-        AnalyzerNodeDto {
-            id: key_id,
-            node_idx: idx,
-            group_id: n.group.clone(),
-            artifact_id: n.artifact.clone(),
-            version: n.version.clone(),
-            requested_version: n.requested_version.clone(),
-            kind: n.kind.clone(),
-            classifier: n.classifier.clone(),
-            scope: n.scope.clone(),
-            optional: n.optional,
-            status: status_str(n.status).to_owned(),
-            is_conflict,
-            is_omitted: matches!(n.status, DependencyStatus::OmittedForConflict | DependencyStatus::OmittedForDuplicate),
-            winning_version: winning,
-            conflicting_versions: conflicting,
-            direct_size,
-            deep_size,
-            direct_size_text: direct_size.map(format_bytes).unwrap_or_default(),
-            deep_size_text: deep_size.map(format_bytes).unwrap_or_default(),
-            matches_search: matches_query(&n.group, &n.artifact, &n.version, n.requested_version.as_deref(), &state.search),
-            direct_parent_count: meta.map(|m| m.direct_parents.len()).unwrap_or(0),
-            root_direct_group: dr.map(|(g, _)| g.clone()),
-            root_direct_artifact: dr.map(|(_, a)| a.clone()),
-            children,
-        }
-    };
+    let make_dto =
+        |idx: usize, key_id: String, children: Vec<AnalyzerNodeDto>| -> AnalyzerNodeDto {
+            let n = &raw_nodes[idx];
+            let ga = ga_key(&n.group, &n.artifact);
+            let meta = meta_map.get(&ga);
+            let is_conflict = conflict_keys.contains(&ga);
+            let winning = meta
+                .map(|m| m.winning_version.clone())
+                .filter(|w| !w.is_empty())
+                .unwrap_or_else(|| n.version.clone());
+            let conflicting: Vec<String> = meta
+                .map(|m| {
+                    m.versions
+                        .iter()
+                        .filter(|v| *v != &winning)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            let direct_size = n
+                .size_bytes
+                .or_else(|| meta.and_then(|m| m.max_direct_size));
+            let deep_size = deep_sizes[idx].or_else(|| meta.and_then(|m| m.max_deep_size));
+            let dr = direct_root_idx[idx].map(|ri| (&raw_nodes[ri].group, &raw_nodes[ri].artifact));
+            AnalyzerNodeDto {
+                id: key_id,
+                node_idx: idx,
+                group_id: n.group.clone(),
+                artifact_id: n.artifact.clone(),
+                version: n.version.clone(),
+                requested_version: n.requested_version.clone(),
+                kind: n.kind.clone(),
+                classifier: n.classifier.clone(),
+                scope: n.scope.clone(),
+                optional: n.optional,
+                status: status_str(n.status).to_owned(),
+                is_conflict,
+                is_omitted: matches!(
+                    n.status,
+                    DependencyStatus::OmittedForConflict | DependencyStatus::OmittedForDuplicate
+                ),
+                winning_version: winning,
+                conflicting_versions: conflicting,
+                direct_size,
+                deep_size,
+                direct_size_text: direct_size.map(format_bytes).unwrap_or_default(),
+                deep_size_text: deep_size.map(format_bytes).unwrap_or_default(),
+                matches_search: matches_query(
+                    &n.group,
+                    &n.artifact,
+                    &n.version,
+                    n.requested_version.as_deref(),
+                    &state.search,
+                ),
+                direct_parent_count: meta.map(|m| m.direct_parents.len()).unwrap_or(0),
+                root_direct_group: dr.map(|(g, _)| g.clone()),
+                root_direct_artifact: dr.map(|(_, a)| a.clone()),
+                children,
+            }
+        };
 
     // 4. Build left pane items according to view_mode
     let mut items: Vec<AnalyzerNodeDto> = match state.view_mode {
@@ -315,7 +398,9 @@ pub fn build_snapshot(
             let mut root_dtos = Vec::new();
             for (idx, n) in raw_nodes.iter().enumerate() {
                 if visible[idx] && n.parent.is_none() {
-                    if let Some(dto) = build_tree_dto(idx, raw_nodes, &children_map, &make_dto, state) {
+                    if let Some(dto) =
+                        build_tree_dto(idx, raw_nodes, &children_map, &make_dto, state)
+                    {
                         root_dtos.push(dto);
                     }
                 }
@@ -338,13 +423,9 @@ pub fn build_snapshot(
         .or_else(|| first_selectable_ga(&items));
 
     let usage_tree = match effective_selected.as_deref() {
-        Some(ga) => build_reverse_usage_tree(
-            ga,
-            raw_nodes,
-            &visible,
-            &direct_root_idx,
-            &conflict_keys,
-        ),
+        Some(ga) => {
+            build_reverse_usage_tree(ga, raw_nodes, &visible, &direct_root_idx, &conflict_keys)
+        }
         None => Vec::new(),
     };
 
@@ -427,7 +508,11 @@ fn sort_flat_nodes(items: &mut [AnalyzerNodeDto], mode: ListSortMode) {
             .deep_size
             .unwrap_or(0)
             .cmp(&a.deep_size.unwrap_or(0))
-            .then_with(|| a.artifact_id.to_ascii_lowercase().cmp(&b.artifact_id.to_ascii_lowercase())),
+            .then_with(|| {
+                a.artifact_id
+                    .to_ascii_lowercase()
+                    .cmp(&b.artifact_id.to_ascii_lowercase())
+            }),
     });
 }
 
@@ -520,12 +605,28 @@ fn compute_deep_sizes(
     let mut visited = vec![false; raw_nodes.len()];
     for idx in 0..raw_nodes.len() {
         if visible[idx] && !visited[idx] && raw_nodes[idx].parent.is_none() {
-            dfs(idx, raw_nodes, children_map, visible, &ga_ids, &mut visited, &mut out);
+            dfs(
+                idx,
+                raw_nodes,
+                children_map,
+                visible,
+                &ga_ids,
+                &mut visited,
+                &mut out,
+            );
         }
     }
     for idx in 0..raw_nodes.len() {
         if visible[idx] && !visited[idx] {
-            dfs(idx, raw_nodes, children_map, visible, &ga_ids, &mut visited, &mut out);
+            dfs(
+                idx,
+                raw_nodes,
+                children_map,
+                visible,
+                &ga_ids,
+                &mut visited,
+                &mut out,
+            );
         }
     }
     out
@@ -574,7 +675,15 @@ fn build_reverse_usage_tree(
         if chain.is_empty() {
             continue;
         }
-        insert_usage_chain(&mut root_map, &chain, 0, raw_nodes, direct_root_idx, conflict_keys, "u");
+        insert_usage_chain(
+            &mut root_map,
+            &chain,
+            0,
+            raw_nodes,
+            direct_root_idx,
+            conflict_keys,
+            "u",
+        );
     }
 
     root_map
@@ -594,10 +703,14 @@ fn insert_usage_chain(
     }
     let idx = chain[depth];
     let n = &raw_nodes[idx];
-    let is_direct = depth + 1 == chain.len() && n.parent.is_some_and(|p| raw_nodes[p as usize].parent.is_none());
-    let dr = direct_root_idx[idx].map(|ri| (raw_nodes[ri].group.clone(), raw_nodes[ri].artifact.clone()));
+    let is_direct = depth + 1 == chain.len()
+        && n.parent
+            .is_some_and(|p| raw_nodes[p as usize].parent.is_none());
+    let dr = direct_root_idx[idx]
+        .map(|ri| (raw_nodes[ri].group.clone(), raw_nodes[ri].artifact.clone()));
     let ga = ga_key(&n.group, &n.artifact);
-    let is_conflict = n.status == DependencyStatus::OmittedForConflict || conflict_keys.contains(&ga);
+    let is_conflict =
+        n.status == DependencyStatus::OmittedForConflict || conflict_keys.contains(&ga);
 
     if let Some(pos) = siblings.iter().position(|s| {
         s.group_id == n.group
@@ -606,7 +719,15 @@ fn insert_usage_chain(
             && s.requested_version == n.requested_version
             && s.status == status_str(n.status)
     }) {
-        insert_usage_chain(&mut siblings[pos].children, chain, depth + 1, raw_nodes, direct_root_idx, conflict_keys, prefix_id);
+        insert_usage_chain(
+            &mut siblings[pos].children,
+            chain,
+            depth + 1,
+            raw_nodes,
+            direct_root_idx,
+            conflict_keys,
+            prefix_id,
+        );
         return;
     }
 
@@ -627,6 +748,14 @@ fn insert_usage_chain(
         root_direct_artifact: dr.as_ref().map(|(_, a)| a.clone()),
         children: Vec::new(),
     };
-    insert_usage_chain(&mut dto.children, chain, depth + 1, raw_nodes, direct_root_idx, conflict_keys, &id);
+    insert_usage_chain(
+        &mut dto.children,
+        chain,
+        depth + 1,
+        raw_nodes,
+        direct_root_idx,
+        conflict_keys,
+        &id,
+    );
     siblings.push(dto);
 }
