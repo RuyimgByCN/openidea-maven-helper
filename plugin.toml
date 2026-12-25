@@ -1,12 +1,12 @@
 id = "ruyimg.maven-helper"
 name = "Maven Helper"
-version = "1.2.0"
+version = "1.2.1"
 description = "Analyze & resolve conflicting Maven dependencies in a pom.xml Dependency Analyzer tab, quickly run or debug Maven goals, plugin-aware goals, and individual test files with customizable aliases and terminal execution."
 description-file = "DESCRIPTION.md"
 authors = ["ruyimg"]
 homepage = "https://github.com/RuyimgByCN/openidea-maven-helper"
 license = "Apache-2.0"
-change-notes = "1.2.0 — Upgraded to OpenIDEA API 1.26: theme-aware default conflict & search highlight colors (appearance), detached Maven Reimport task with task-cancelled & call_budget guards, problems-changed-paths incremental POM refresh, plus dependency analyzer and goal improvements."
+change-notes = "1.2.1 — Fixed 'Maven Helper: Open Dependency Analyzer' failing with 'the plugin declares no view \"dependency-analyzer\"' by falling back to opening dependency-analyzer-tab when the host rejects views.reveal on customEditors, and tightened call_budget guards for multi-module Maven workspaces (#1)."
 change-notes-file = "CHANGELOG.md"
 categories = ["tools", "frameworks"]
 engines.openidea = "^1.26"

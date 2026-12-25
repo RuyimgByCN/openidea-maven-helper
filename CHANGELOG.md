@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+- Fixed **Maven Helper: Open Dependency Analyzer** (and Run Anything `mh analyzer`) failing with `not found: the plugin declares no view "dependency-analyzer"` when the OpenIDEA host restricts `views.reveal` to `views`/`dialogs`: now falls back cleanly to opening the `dependency-analyzer-tab` WebTab beside the target `pom.xml` (#1).
+- Tightened `call_budget` guards in Dependency Analyzer snapshot building, eager badge syncing, and multi-module POM resolution to avoid hitting the 5-second call timeout on large multi-module Maven projects (#1).
+
 ## 1.2.0
 - Upgraded to OpenIDEA API `^1.26` (`openidea-plugin` SDK).
 - Added theme-aware default conflict and search highlight colors using `appearance`.

@@ -77,6 +77,7 @@ const STORAGE_IS_POM: &str = "is_pom_editor";
 const REIMPORT_TASK_ID: &str = "maven-helper:reimport";
 const MIN_REIMPORT_BUDGET_MS: u32 = 200;
 const MIN_DEPENDENCY_FETCH_BUDGET_MS: u32 = 150;
+const MIN_EAGER_BADGE_BUDGET_MS: u32 = 1_000;
 
 impl MavenHelperPlugin {
     fn refresh_settings(&mut self) {
@@ -314,21 +315,28 @@ impl MavenHelperPlugin {
         });
 
         let mut synced_deps: Vec<MavenDependencyNode> = Vec::new();
-        if let Some(ref p) = proj
-            && has_call_budget(host::call_budget(), MIN_DEPENDENCY_FETCH_BUDGET_MS)
-        {
+        if let Some(ref p) = proj {
+            let mut candidates: Vec<&str> = Vec::with_capacity(3);
             if !pom_abs.is_empty() && pom_abs != pom_rel {
-                synced_deps = p.maven_dependencies(&pom_abs).unwrap_or_default();
+                candidates.push(pom_abs.as_str());
             }
-            if synced_deps.is_empty() {
-                synced_deps = p.maven_dependencies(&pom_rel).unwrap_or_default();
+            if !pom_rel.is_empty() && !candidates.contains(&pom_rel.as_str()) {
+                candidates.push(pom_rel.as_str());
             }
-            if synced_deps.is_empty()
-                && let Some(m) = module
-                && m.pom != pom_rel
-                && m.pom != pom_abs
+            if let Some(m) = module
+                && !m.pom.is_empty()
+                && !candidates.contains(&m.pom.as_str())
             {
-                synced_deps = p.maven_dependencies(&m.pom).unwrap_or_default();
+                candidates.push(m.pom.as_str());
+            }
+            for cand in candidates {
+                if !has_call_budget(host::call_budget(), MIN_DEPENDENCY_FETCH_BUDGET_MS) {
+                    break;
+                }
+                synced_deps = p.maven_dependencies(cand).unwrap_or_default();
+                if !synced_deps.is_empty() {
+                    break;
+                }
             }
         }
 
@@ -453,18 +461,45 @@ impl MavenHelperPlugin {
         }
     }
 
-    fn open_analyzer_web_tab(&mut self, pom_path: &str, ctx: &Invocation) -> Result<(), Error> {
-        let root = ctx.project().and_then(|p| p.root().ok());
-        let pom_rel = to_project_rel(pom_path, root.as_deref());
-        let title = format!("Dependencies ({})", pom_file_name(&pom_rel));
-        let mut wt = WebTab::new(VIEW_ANALYZER_TAB, &pom_rel, &title);
+    fn open_analyzer_web_tab_only(&mut self, pom_rel: &str) -> Result<(), Error> {
+        let title = format!("Dependencies ({})", pom_file_name(pom_rel));
+        let mut wt = WebTab::new(VIEW_ANALYZER_TAB, pom_rel, &title);
         wt.placement = TabPlacement::BesideRight;
         wt.params = Some(json!({ "pomPath": pom_rel }).to_string());
         host::open_web_tab(&wt)?;
-        self.open_web_tabs.insert(pom_rel.clone(), pom_rel.clone());
-        let snap = self.build_analyzer_snapshot(&pom_rel, &pom_rel, ctx);
-        self.sync_analyzer_tab_badge(&pom_rel, snap.counts.conflict_count);
+        self.open_web_tabs
+            .insert(pom_rel.to_owned(), pom_rel.to_owned());
         Ok(())
+    }
+
+    fn open_analyzer_web_tab(&mut self, pom_path: &str, ctx: &Invocation) -> Result<(), Error> {
+        let root = ctx.project().and_then(|p| p.root().ok());
+        let pom_rel = to_project_rel(pom_path, root.as_deref());
+        self.open_analyzer_web_tab_only(&pom_rel)?;
+        // Only compute the initial badge eagerly when call budget is ample; otherwise let the
+        // WebTab's own `ready` handshake build the snapshot and update the badge asynchronously.
+        if has_call_budget(host::call_budget(), MIN_EAGER_BADGE_BUDGET_MS) {
+            let snap = self.build_analyzer_snapshot(&pom_rel, &pom_rel, ctx);
+            self.sync_analyzer_tab_badge(&pom_rel, snap.counts.conflict_count);
+        }
+        Ok(())
+    }
+
+    fn open_dependency_analyzer_with_reveal(
+        &mut self,
+        pom: &str,
+        ctx: &Invocation,
+        reveal: impl FnOnce(&str) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        host::open_location(pom, 0, 0)?;
+        // `dependency-analyzer` is a `[[contributes.customEditors]]` contribution (`layout = "tabs"`).
+        // OpenIDEA hosts whose `views.reveal` only checks `views`/`dialogs` return `Error::NotFound`;
+        // fall back cleanly to opening the dedicated `dependency-analyzer-tab` WebTab beside the POM.
+        match reveal(VIEW_ANALYZER) {
+            Ok(()) => Ok(()),
+            Err(Error::NotFound(_)) => self.open_analyzer_web_tab(pom, ctx),
+            Err(err) => Err(err),
+        }
     }
 
     fn push_analyzer_snapshot(&mut self, tab_id: &str, pom_path: &str, ctx: &Invocation) {
@@ -933,6 +968,9 @@ impl MavenHelperPlugin {
                 return Some(wanted_name.to_owned());
             }
             for m in &projects {
+                if !has_call_budget(host::call_budget(), MIN_DEPENDENCY_FETCH_BUDGET_MS) {
+                    break;
+                }
                 let dir = to_project_rel(&m.dir, root_path.as_deref());
                 let cand = if dir.is_empty() {
                     wanted_name.to_owned()
@@ -949,6 +987,9 @@ impl MavenHelperPlugin {
         }
         // 1. Exact file content match across linked Maven POMs
         for m in &projects {
+            if !has_call_budget(host::call_budget(), MIN_DEPENDENCY_FETCH_BUDGET_MS) {
+                break;
+            }
             let rel = to_project_rel(&m.pom, root_path.as_deref());
             if !wanted_name.is_empty() && crate::pom_file_name(&rel) != wanted_name {
                 continue;
@@ -1549,8 +1590,7 @@ impl Plugin for MavenHelperPlugin {
                     let _ = host::message(NotificationLevel::Error, "Maven Helper", msg);
                     return Err(Error::NotFound(msg.into()));
                 };
-                host::open_location(&pom, 0, 0)?;
-                host::reveal_view(VIEW_ANALYZER)?;
+                self.open_dependency_analyzer_with_reveal(&pom, ctx, host::reveal_view)?;
                 Ok(None)
             }
             "open-dependency-analyzer-tab" => {
@@ -1902,7 +1942,11 @@ impl RunAnything for MavenHelperPlugin {
             "terminal" => open_module_terminal(Some(project), &dir).is_ok(),
             "analyzer" => {
                 let _ = host::open_location(&pom, 0, 0);
-                host::reveal_view(VIEW_ANALYZER).is_ok()
+                match host::reveal_view(VIEW_ANALYZER) {
+                    Ok(()) => true,
+                    Err(Error::NotFound(_)) => self.open_analyzer_web_tab_only(&pom).is_ok(),
+                    Err(_) => false,
+                }
             }
             _ => {
                 let raw_goals = tokenize_args(rest);
@@ -3882,5 +3926,54 @@ class AppTest {
         assert!(host.tasks()[0].ended);
         assert!(plugin.reimport_cancelled);
         assert!(plugin.reimport_task.is_none());
+    }
+
+    #[test]
+    fn open_dependency_analyzer_falls_back_to_web_tab_when_host_rejects_custom_editor_reveal() {
+        let host = MockHost::install().with_capabilities(&[
+            "project.read",
+            "editor.read",
+            "build.read",
+            "storage",
+            "events",
+        ]);
+        host.set_project_root(Some("/repo"));
+        let pom_xml = "<project><groupId>com.acme</groupId><artifactId>demo</artifactId><version>1.0</version></project>";
+        host.add_file("/repo/pom.xml", pom_xml);
+        host.open_editor("/repo/pom.xml", "xml", pom_xml, &[(0, 0, 0, 0)]);
+
+        let mut plugin = MavenHelperPlugin::default();
+        plugin
+            .activate(&host.context("ruyimg.maven-helper"))
+            .unwrap();
+        let inv = host.invocation();
+
+        // Simulate OpenIDEA host rejecting `views.reveal("dependency-analyzer")` because it is
+        // declared under `[[contributes.customEditors]]` rather than `[[contributes.views]]`.
+        plugin
+            .open_dependency_analyzer_with_reveal("pom.xml", &inv, |view| {
+                Err(Error::NotFound(format!(
+                    "the plugin declares no view \"{view}\""
+                )))
+            })
+            .unwrap();
+
+        assert_eq!(host.opened_locations().last().unwrap().0, "pom.xml");
+        assert!(
+            plugin.open_web_tabs.contains_key("pom.xml"),
+            "fallback should open dependency-analyzer-tab WebTab"
+        );
+
+        // Tight call budget skips eager snapshot in open_analyzer_web_tab without failing.
+        host.set_call_budget(Some(200), 5000);
+        plugin.open_web_tabs.clear();
+        plugin
+            .open_dependency_analyzer_with_reveal("pom.xml", &inv, |_| {
+                Err(Error::NotFound(
+                    "the plugin declares no view \"dependency-analyzer\"".into(),
+                ))
+            })
+            .unwrap();
+        assert!(plugin.open_web_tabs.contains_key("pom.xml"));
     }
 }
